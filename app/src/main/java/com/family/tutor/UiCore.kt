@@ -2,6 +2,7 @@ package com.family.tutor
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -136,6 +137,7 @@ fun SelfReportRow(value: Float, onChange: (Float) -> Unit) {
 @Composable
 fun TutorApp() {
     val nav = remember { Nav() }
+    BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
     val ctx = LocalContext.current
     var ready by remember { mutableStateOf(false) }
 
