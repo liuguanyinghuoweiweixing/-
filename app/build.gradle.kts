@@ -68,3 +68,8 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
 }
+
+tasks.withType<Test>().configureEach {
+    jvmArgs("-Dfile.encoding=UTF-8")
+    testLogging { events("passed", "failed", "skipped") }
+}
