@@ -1,6 +1,7 @@
 package com.family.tutor
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "knowledge_node")
@@ -106,6 +107,7 @@ data class MasteryState(
     val lastQuizTs: Long? = null,
     val seedGapOpen: Boolean = false,
     val seedGapTs: Long? = null,
+    @ColumnInfo(defaultValue = "0") val seedGapBaseQuizCount: Int = 0,
     val fsrsS: Float = 0f,
     val fsrsD: Float = 5f,
     val fsrsIntervalDays: Float = 0f,

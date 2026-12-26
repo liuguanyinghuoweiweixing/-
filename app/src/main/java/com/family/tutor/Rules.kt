@@ -84,9 +84,10 @@ object MasteryEngine {
             }
         }
         // 计数与封顶
-        var n = s.nQuiz + 1
+        val n = s.nQuiz + 1
         var gapOpen = s.seedGapOpen
-        if (gapOpen && (n >= 2 || ts - (s.seedGapTs ?: ts) >= 28 * DAY_MS)) gapOpen = false
+        val realSinceGap = n - s.seedGapBaseQuizCount
+        if (gapOpen && (realSinceGap >= 2 || ts - (s.seedGapTs ?: ts) >= 28 * DAY_MS)) gapOpen = false
         var mOut = s.m
         if (gapOpen) mOut = min(mOut, 0.5f)
         return s.copy(
@@ -98,32 +99,47 @@ object MasteryEngine {
         )
     }
 
-    /** 初始缺口：只开缺口，不改 M。 */
+    /** 初始缺口：立即封顶，并从此刻开始累计两条真实作答。 */
     fun applySeedGap(state: MasteryState, ts: Long): MasteryState =
-        state.copy(seedGapOpen = true, seedGapTs = ts)
+        state.copy(
+            m = min(state.m, 0.5f), seedGapOpen = true, seedGapTs = ts,
+            seedGapBaseQuizCount = state.nQuiz
+        )
 
     /** 由证据流水全量重放（用于迁移后与对账）。 */
-    fun replay(nodeId: String, evidences: List<Evidence>): MasteryState {
+    fun replay(nodeId: String, evidences: List<Evidence>, asOf: Long? = null): MasteryState {
         var st = MasteryState(nodeId = nodeId)
-        for (e in evidences.filter { it.nodeId == nodeId }.sortedBy { it.ts }) {
+        for (e in evidences.filter { it.nodeId == nodeId }.sortedWith(compareBy<Evidence> { it.ts }.thenBy { it.id })) {
             when (e.kind) {
                 K_SEED_GAP -> st = applySeedGap(st, e.ts)
-                K_QUIZ -> st = applyQuiz(
-                    st, e.ts,
-                    aiVerdict = (e.aiVerdict ?: 0f) >= 0.5f,
-                    selfReport = e.selfReport ?: 0f,
-                    hintTier = e.hintTier ?: INDEP,
-                    d0 = (e.d0 ?: 3f).roundToInt(),
-                    isReview = e.source == "review"
-                )
+                K_QUIZ, K_MIGRATION -> {
+                    val verdict = (e.aiVerdict ?: 0f) >= 0.5f
+                    val review = e.source == "review"
+                    st = applyQuiz(
+                        st, e.ts, verdict, e.selfReport ?: 0f, e.hintTier ?: INDEP,
+                        (e.d0 ?: 3f).roundToInt(), review
+                    )
+                    st = if (review) {
+                        if (verdict) IntervalScheduler.scheduleOnSuccess(st, e.ts) else IntervalScheduler.scheduleOnFail(st, e.ts)
+                    } else if (st.dueDate == null) {
+                        st.copy(
+                            dueDate = e.ts + 2 * DAY_MS,
+                            fsrsS = if (st.fsrsS <= 0f) 1f else st.fsrsS,
+                            fsrsIntervalDays = if (st.fsrsIntervalDays <= 0f) 2f else st.fsrsIntervalDays
+                        )
+                    } else st
+                }
             }
+        }
+        if (asOf != null && st.seedGapOpen && asOf - (st.seedGapTs ?: asOf) >= 28 * DAY_MS) {
+            st = st.copy(seedGapOpen = false)
         }
         return st
     }
 }
 
-/** 简化 FSRS 调度器 v1：稳定度 / 难度 + 到期日（目标留存 0.9）。 */
-object Fsrs {
+/** MVP 自定义复习间隔启发式；字段沿用旧 schema 名称，算法本身不是标准 FSRS。 */
+object IntervalScheduler {
     fun scheduleOnSuccess(state: MasteryState, now: Long): MasteryState {
         val interval = if (state.fsrsS <= 0f) 1f else min(180f, state.fsrsS * 2.1f)
         return state.copy(
@@ -156,7 +172,8 @@ object WordRules {
     fun norm(s: String): String = s.trim().lowercase().replace('’', '\'')
 
     fun applyAnswer(state: WordDimState, correct: Boolean, now: Long, replays: Int): WordDimState {
-        val tier = if (replays > 0) MasteryEngine.HINTED else MasteryEngine.INDEP
+        // 重听只计次数，不降低本次作答证据。
+        val tier = MasteryEngine.INDEP
         val self = if (correct) 1f else 0f
         val e = MasteryEngine.evidenceScore(correct, self, tier, d0 = 2)
         val a = MasteryEngine.alpha(state.n)
@@ -180,7 +197,7 @@ object WordRules {
             m = m, n = state.n + 1, replays = state.replays + replays,
             gradStreak = streak, gradSpanDays = span, gradFirstTs = firstTs, graduatedAt = graduated,
             fsrsS = interval, fsrsD = dNew,
-            dueDate = now + (if (correct) interval else 1f).toLong() * DAY_MS
+            dueDate = now + ((if (correct) interval else 1f) * DAY_MS).toLong()
         )
     }
 
@@ -189,11 +206,24 @@ object WordRules {
         val l = listen >= 0.5f
         val s = spell >= 0.5f
         return when {
-            m && l && s -> 3
-            m && l -> 2
-            m || l -> 1
-            else -> 0
+            !m -> 0
+            !l -> 1
+            !s -> 2
+            else -> 3
         }
+    }
+
+    /** 当前维度到期的词优先；不足时按最近到期时间补齐，保证一次最多十题。 */
+    fun selectWords(
+        words: List<VocabWord>, dims: List<WordDimState>, dim: String,
+        now: Long, limit: Int = 10
+    ): List<VocabWord> {
+        if (limit <= 0) return emptyList()
+        val byWord = dims.filter { it.dim == dim }.associateBy { it.wordId }
+        val due = words.filter { (byWord[it.id]?.dueDate ?: 0L) <= now }.sortedBy { it.id }
+        val future = words.filter { (byWord[it.id]?.dueDate ?: 0L) > now }
+            .sortedWith(compareBy<VocabWord>({ byWord[it.id]?.dueDate ?: Long.MAX_VALUE }, { it.id }))
+        return (due + future).take(limit)
     }
 }
 
@@ -210,17 +240,15 @@ object SessionBuilder {
     ): List<Question> {
         val all = questions.filter { parseIds(it.nodeIds).contains(nodeId) }
         val orig = all.filter { it.source != "variant" }.maxByOrNull { it.createdAt }
-        val variants = all.filter { it.source == "variant" }
-        val out = ArrayList<Question>()
-        if (state?.lastReviewAt == null) {
-            orig?.let { out.add(it) }
+        val variants = if (lastWasFail) {
+            all.filter { it.source == "variant" }.sortedByDescending { it.createdAt }
         } else {
-            (variants.firstOrNull() ?: orig)?.let { out.add(it) }
+            all.filter { it.source == "variant" }.sortedBy { it.createdAt }
         }
-        if (lastWasFail) {
-            variants.firstOrNull()?.let { if (out.none { q -> q.id == it.id }) out.add(it) }
-        }
-        if (out.isEmpty()) orig?.let { out.add(it) }
+        val out = ArrayList<Question>()
+        orig?.let { out.add(it) }
+        out.addAll(variants.take(2))
+        if (out.isEmpty()) all.maxByOrNull { it.createdAt }?.let { out.add(it) }
         return out
     }
 
@@ -312,8 +340,9 @@ object VariantTemplates {
                 answer = a - (b - c); d0 = 2
             }
             "M-7A-020" -> {
-                stem = "化简 3x + 2x - x 的结果中，x 的系数是多少？"
-                answer = 4; d0 = 1
+                val a = rnd.nextInt(2, 8); val b = rnd.nextInt(2, 8); val c = rnd.nextInt(1, 6)
+                stem = "化简 ${a}x + ${b}x - ${c}x 的结果中，x 的系数是多少？"
+                answer = a + b - c; d0 = 1
             }
             "M-7B-008" -> {
                 val x = rnd.nextInt(1, 10); val a = rnd.nextInt(2, 7); val b = rnd.nextInt(1, 15)

@@ -1,5 +1,7 @@
 package com.family.tutor
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.launch
 import java.io.File
@@ -93,6 +96,30 @@ fun VocabScreen(nav: Nav) {
 
     Page("英语听写", nav) {
         Card2 {
+            Text("开始听写", fontWeight = FontWeight.Bold, color = CPrimary)
+            val now = System.currentTimeMillis()
+            val dueCount = words.count { w ->
+                val st = dims["${w.id}|$mode"]
+                st == null || (st.dueDate ?: 0L) <= now
+            }
+            Text("当前模式有 $dueCount 个到期词；不足 10 个时按最近到期时间补齐。", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 3.dp))
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val modes = listOf(WordRules.DIM_SPELL to "拼写", WordRules.DIM_MEANING to "认义", WordRules.DIM_LISTEN to "听辨")
+                for ((m, label) in modes) {
+                    if (mode == m) Button(onClick = { mode = m }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) { Text(label, fontSize = 13.sp) }
+                    else OutlinedButton(onClick = { mode = m }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) { Text(label, fontSize = 13.sp) }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { Session.batchId = null; Session.dictMode = mode; Session.dictOrder = "list"; nav.push("dictation") }, modifier = Modifier.weight(1f), enabled = words.isNotEmpty()) { Text("按顺序练", fontSize = 14.sp) }
+                OutlinedButton(onClick = { Session.batchId = null; Session.dictMode = mode; Session.dictOrder = "random"; nav.push("dictation") }, modifier = Modifier.weight(1f), enabled = words.isNotEmpty()) { Text("随机练", fontSize = 14.sp) }
+            }
+            if (words.isEmpty()) Text("词库为空，先导入单词表或粘贴几个词。", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        Card2 {
             Text("拍照导入单词表（人教版式词表）", fontWeight = FontWeight.Bold, color = CPrimary)
             Text("拍下课本后的单词表，AI 识别成词库（需联网）。识别后先确认再导入；重复的词会并入已有词条，不重置历史。", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(8.dp))
@@ -161,23 +188,6 @@ fun VocabScreen(nav: Nav) {
             if (words.size > preview.size) Text("… 共 ${words.size} 词", fontSize = 12.sp, color = CMuted)
         }
         Spacer(Modifier.height(10.dp))
-        Card2 {
-            Text("开始听写", fontWeight = FontWeight.Bold, color = CPrimary)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val modes = listOf(WordRules.DIM_SPELL to "拼写", WordRules.DIM_MEANING to "认义", WordRules.DIM_LISTEN to "听辨")
-                for ((m, label) in modes) {
-                    if (mode == m) Button(onClick = { mode = m }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text(label, fontSize = 13.sp) }
-                    else OutlinedButton(onClick = { mode = m }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text(label, fontSize = 13.sp) }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { Session.batchId = null; Session.dictMode = mode; Session.dictOrder = "list"; nav.push("dictation") }, modifier = Modifier.weight(1f), enabled = words.isNotEmpty()) { Text("按顺序练", fontSize = 14.sp) }
-                OutlinedButton(onClick = { Session.batchId = null; Session.dictMode = mode; Session.dictOrder = "random"; nav.push("dictation") }, modifier = Modifier.weight(1f), enabled = words.isNotEmpty()) { Text("随机练", fontSize = 14.sp) }
-            }
-            if (words.isEmpty()) Text("词库为空，先导入单词表或粘贴几个词。", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
-        }
     }
 }
 
@@ -198,6 +208,18 @@ fun DictationScreen(nav: Nav) {
     var correctCount by remember { mutableStateOf(0) }
     var msg by remember { mutableStateOf("") }
     var cmdHandler by remember { mutableStateOf<(String) -> Unit>({}) }
+    var micGranted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+    }
+    var permissionAsked by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf("") }
+    var voiceListener by remember { mutableStateOf<VoiceCommandListener?>(null) }
+    var ttsPlaying by remember { mutableStateOf(false) }
+    var ttsGeneration by remember { mutableIntStateOf(0) }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        micGranted = granted
+        voiceStatus = if (granted) "" else "未授予麦克风权限，语音指令关闭；屏幕按钮仍可使用。"
+    }
 
     suspend fun prepare() {
         val w = words.getOrNull(idx) ?: return
@@ -237,7 +259,15 @@ fun DictationScreen(nav: Nav) {
 
     fun speakWord(rate: Float = 1f) {
         val w = words.getOrNull(idx) ?: return
-        Tts.speak(ctx, w.word, rate)
+        val generation = ++ttsGeneration
+        ttsPlaying = true
+        voiceListener?.pauseForSpeech()
+        Tts.speak(ctx, w.word, rate) {
+            if (generation == ttsGeneration) {
+                ttsPlaying = false
+                voiceListener?.resumeAfterSpeech()
+            }
+        }
     }
 
     fun goNext() {
@@ -259,14 +289,21 @@ fun DictationScreen(nav: Nav) {
         App.init(ctx)
         var list = App.dao.allWords()
         Session.batchId?.let { bid -> list = list.filter { it.firstBatchId == bid } }
-        if (Session.dictOrder == "random") list = list.shuffled()
-        words = list.take(10)
+        val selected = WordRules.selectWords(list, App.dao.allWordDims(), mode, System.currentTimeMillis())
+        words = if (Session.dictOrder == "random") selected.shuffled() else selected
         if (words.isEmpty()) { phase = "empty" } else { phase = "running"; prepare() }
     }
 
     // 读词：每道题开始时自动播报
     LaunchedEffect(idx, phase, mode) {
         if (phase == "running" && mode != WordRules.DIM_MEANING) speakWord()
+    }
+
+    LaunchedEffect(phase, mode, micGranted, permissionAsked) {
+        if (phase == "running" && mode != WordRules.DIM_MEANING && !micGranted && !permissionAsked) {
+            permissionAsked = true
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     // 语音指令回调（每次重组更新处理函数）
@@ -285,10 +322,28 @@ fun DictationScreen(nav: Nav) {
         }
     }
 
-    DisposableEffect(Unit) {
-        val listener = VoiceCommandListener(ctx) { c -> cmdHandler(c) }
-        listener.start()
-        onDispose { listener.destroy(); Tts.stop() }
+    DisposableEffect(micGranted, phase, mode) {
+        if (!micGranted || phase != "running" || mode == WordRules.DIM_MEANING) {
+            voiceListener = null
+            if (!micGranted) voiceStatus = "未授予麦克风权限，语音指令关闭；屏幕按钮仍可使用。"
+            onDispose { }
+        } else {
+            val listener = VoiceCommandListener(ctx) { c -> cmdHandler(c) }
+            val available = listener.start()
+            if (available) {
+                voiceListener = listener
+                voiceStatus = ""
+                if (ttsPlaying) listener.pauseForSpeech()
+            } else {
+                voiceListener = null
+                voiceStatus = "设备未提供语音识别服务；屏幕按钮仍可使用。"
+            }
+            onDispose {
+                listener.destroy()
+                if (voiceListener === listener) voiceListener = null
+                Tts.stop()
+            }
+        }
     }
 
     Page("听写", nav) {
@@ -354,7 +409,7 @@ fun DictationScreen(nav: Nav) {
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text("语音指令：说「下一个 / 可以了」「再来一遍」「慢一点」「跳过」。语音不可用时（部分机型无识别服务）请用上面的按钮；按钮始终可用。",
+                    Text(if (voiceStatus.isNotBlank()) voiceStatus else "TTS 播报期间麦克风会关闭。语音指令：下一个 / 再来一遍 / 慢一点 / 跳过。",
                         fontSize = 11.sp, color = CMuted)
                 }
             }

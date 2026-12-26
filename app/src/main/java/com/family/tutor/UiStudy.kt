@@ -14,15 +14,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
-import java.security.MessageDigest
-
-private fun sha256(s: String): String {
-    val d = MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
-    return d.joinToString("") { "%02x".format(it) }
-}
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun MistakeBookScreen(nav: Nav) {
@@ -30,6 +29,7 @@ fun MistakeBookScreen(nav: Nav) {
     var nodeNames by remember { mutableStateOf(mapOf<String, String>()) }
     var mastery by remember { mutableStateOf(mapOf<String, MasteryState>()) }
     var openId by remember { mutableStateOf<Long?>(null) }
+    var visibleCount by remember { mutableIntStateOf(40) }
 
     LaunchedEffect(Unit) {
         questions = App.dao.allQuestions()
@@ -43,7 +43,7 @@ fun MistakeBookScreen(nav: Nav) {
         if (questions.isEmpty()) {
             Card2 { Text("还没有题目。去首页拍一道吧。", fontSize = 14.sp, color = CMuted) }
         }
-        for (q in questions.take(40)) {
+        for (q in questions.take(visibleCount)) {
             val nodes = parseIds(q.nodeIds)
             val primary = nodes.firstOrNull().orEmpty()
             val st = mastery[primary]
@@ -70,8 +70,16 @@ fun MistakeBookScreen(nav: Nav) {
                 if (openId == q.id) {
                     if (q.answerText.isNotBlank()) Text("参考答案：${q.answerText}", fontSize = 13.sp, color = CInk)
                     Text("来源：${q.source} · 时间：${fmtTime(q.createdAt)}", fontSize = 12.sp, color = CMuted)
-                    q.imagePath?.let { Text("照片已保存在本机：${it.substringAfterLast('/')}", fontSize = 12.sp, color = CMuted) }
+                    q.imagePath?.let {
+                        Thumb(it, Modifier.padding(top = 6.dp))
+                        Text("照片保存在本机：${it.substringAfterLast('/')}", fontSize = 12.sp, color = CMuted)
+                    }
                 }
+            }
+        }
+        if (questions.size > visibleCount) {
+            OutlinedButton(onClick = { visibleCount += 40 }, modifier = Modifier.fillMaxWidth()) {
+                Text("继续显示（${minOf(40, questions.size - visibleCount)} 条；共 ${questions.size} 条）")
             }
         }
     }
@@ -80,6 +88,7 @@ fun MistakeBookScreen(nav: Nav) {
 @Composable
 fun ReviewScreen(nav: Nav) {
     val scope = rememberCoroutineScope()
+    val weeklyKey = remember { Repo.currentWeeklyKey() }
     var phase by remember { mutableStateOf("loading") }
     var err by remember { mutableStateOf("") }
     var qids by remember { mutableStateOf(listOf<Long>()) }
@@ -107,7 +116,7 @@ fun ReviewScreen(nav: Nav) {
                 nodeId = node, questionId = q.id, attemptId = null,
                 aiVerdict = success, selfReport = if (success) 1f else 0f,
                 hintTier = MasteryEngine.INDEP, d0 = q.difficultyD0,
-                isReview = true, reviewFail = !success
+                isReview = true, reviewFail = !success, weeklyKey = weeklyKey
             )
             doneCount += 1
             if (success) correctCount += 1
@@ -116,6 +125,7 @@ fun ReviewScreen(nav: Nav) {
                 idx += 1
                 loadCurrent()
             } else {
+                Repo.consumeWeekly(weeklyKey)
                 phase = "finished"
             }
         } catch (e: Exception) {
@@ -204,20 +214,76 @@ fun ParentScreen(nav: Nav) {
     var pin1 by remember { mutableStateOf("") }
     var pin2 by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
+    var failures by remember { mutableIntStateOf(0) }
+    var lockedUntil by remember { mutableLongStateOf(0L) }
+    var verifying by remember { mutableStateOf(false) }
     var days by remember { mutableStateOf(7) }
     var data by remember { mutableStateOf<ReportData?>(null) }
     var evList by remember { mutableStateOf(listOf<Evidence>()) }
+    var evidenceHasMore by remember { mutableStateOf(false) }
+    var loadingMoreEvidence by remember { mutableStateOf(false) }
     var nodeNames by remember { mutableStateOf(mapOf<String, String>()) }
     var comment by remember { mutableStateOf("") }
     var loadingReport by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { pinHash = Prefs.parentPinHash() }
+    LaunchedEffect(Unit) {
+        pinHash = Prefs.parentPinHash()
+        failures = App.dao.setting("parent_pin_failures")?.toIntOrNull() ?: 0
+        lockedUntil = App.dao.setting("parent_pin_locked_until")?.toLongOrNull() ?: 0L
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                unlocked = false
+                pin1 = ""; pin2 = ""
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    suspend fun verifyParentPin() {
+        val now = System.currentTimeMillis()
+        if (now < lockedUntil) {
+            err = "尝试次数过多，请 ${((lockedUntil - now + 999) / 1000)} 秒后再试"
+            return
+        }
+        verifying = true
+        try {
+            val valid = withContext(Dispatchers.Default) { ParentPinHasher.verify(pin1, pinHash) }
+            if (valid) {
+                if (ParentPinHasher.needsUpgrade(pinHash)) {
+                    pinHash = withContext(Dispatchers.Default) { ParentPinHasher.hash(pin1) }
+                    Prefs.set("parent_pin", pinHash)
+                }
+                failures = 0; lockedUntil = 0L
+                Prefs.set("parent_pin_failures", "0")
+                Prefs.set("parent_pin_locked_until", "0")
+                unlocked = true; err = ""; pin1 = ""
+            } else {
+                failures += 1
+                if (failures >= 5) {
+                    lockedUntil = now + 60_000L
+                    failures = 0
+                    Prefs.set("parent_pin_failures", "0")
+                    Prefs.set("parent_pin_locked_until", lockedUntil.toString())
+                    err = "PIN 不正确，已暂停 60 秒"
+                } else {
+                    Prefs.set("parent_pin_failures", failures.toString())
+                    err = "PIN 不正确（还可尝试 ${5 - failures} 次）"
+                }
+            }
+        } finally { verifying = false }
+    }
 
     LaunchedEffect(unlocked, days) {
         if (unlocked) {
             loadingReport = true
             data = Repo.weeklyReportData(days)
-            evList = App.dao.recentEvidence(25)
+            evList = App.dao.evidencePage(null, 25)
+            evidenceHasMore = evList.size == 25
             nodeNames = App.dao.nodes().associate { it.id to it.name }
             loadingReport = false
         }
@@ -233,17 +299,23 @@ fun ParentScreen(nav: Nav) {
                     OutlinedTextField(value = pin1, onValueChange = { pin1 = it.filter { c -> c.isDigit() }.take(6) }, label = { Text("设置 PIN") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = pin2, onValueChange = { pin2 = it.filter { c -> c.isDigit() }.take(6) }, label = { Text("再输一次") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                     Spacer(Modifier.height(8.dp))
-                    Btn("保存并进入") {
+                    Btn(if (verifying) "正在保存…" else "保存并进入", enabled = !verifying) {
                         if (pin1.length in 4..6 && pin1 == pin2) {
-                            scope.launch { Prefs.set("parent_pin", sha256(pin1)); unlocked = true; err = "" }
+                            scope.launch {
+                                verifying = true
+                                try {
+                                    pinHash = withContext(Dispatchers.Default) { ParentPinHasher.hash(pin1) }
+                                    Prefs.set("parent_pin", pinHash)
+                                    unlocked = true; err = ""; pin1 = ""; pin2 = ""
+                                } catch (e: Exception) { err = e.message ?: "PIN 保存失败" }
+                                finally { verifying = false }
+                            }
                         } else err = "两次输入不一致，或长度不在 4~6 位"
                     }
                 } else {
                     OutlinedTextField(value = pin1, onValueChange = { pin1 = it.filter { c -> c.isDigit() }.take(6) }, label = { Text("输入家长 PIN") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                     Spacer(Modifier.height(8.dp))
-                    Btn("进入家长模式") {
-                        if (sha256(pin1) == pinHash) { unlocked = true; err = "" } else err = "PIN 不正确"
-                    }
+                    Btn(if (verifying) "正在验证…" else "进入家长模式", enabled = !verifying) { scope.launch { verifyParentPin() } }
                 }
                 if (err.isNotBlank()) Text(err, color = CWarn, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
             }
@@ -264,7 +336,7 @@ fun ParentScreen(nav: Nav) {
             } else {
                 Card2 {
                     Text(if (days == 7) "本周概览" else "本月概览", fontWeight = FontWeight.Bold, color = CPrimary)
-                    Text("作答 ${d.quizCount} 次 · 已测知识点 ${d.newNodes} 个 · 已毕业（连续 3 次跨 ≥14 天独立做对）${d.graduated} 个", fontSize = 13.sp, color = CInk, modifier = Modifier.padding(top = 4.dp))
+                    Text("本期作答 ${d.quizCount} 次 · 首次作答知识点 ${d.newNodes} 个 · 本期新毕业 ${d.graduated} 个", fontSize = 13.sp, color = CInk, modifier = Modifier.padding(top = 4.dp))
                 }
                 Spacer(Modifier.height(8.dp))
                 Card2 {
@@ -281,7 +353,7 @@ fun ParentScreen(nav: Nav) {
                 Card2 {
                     Text("薄弱点 Top（按掌握度从低到高）", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 14.sp)
                     for (r in d.weakTop.take(5)) {
-                        Text("· ${r.name} — ${(r.m * 100).toInt()} 分（${r.nQuiz} 条证据${if (r.graduated) "，已掌握" else ""}）", fontSize = 13.sp, color = CInk, modifier = Modifier.padding(top = 2.dp))
+                        Text("· ${r.name} — ${(r.m * 100).toInt()} 分（本期 ${r.nQuiz} 条证据${if (r.graduated) "，已掌握" else ""}）", fontSize = 13.sp, color = CInk, modifier = Modifier.padding(top = 2.dp))
                     }
                     if (d.weakTop.isEmpty()) Text("暂无", fontSize = 13.sp, color = CMuted)
                 }
@@ -316,6 +388,22 @@ fun ParentScreen(nav: Nav) {
                             "${fmtTime(e.ts)} · $nm · ${if (e.source == "review") "复习" else "作答"} · AI ${if ((e.aiVerdict ?: 0f) >= 0.5f) "对" else "错"} / 自评 ${e.selfReport ?: 0f} / ${e.hintTier ?: "-"} / ${e.d0 ?: 0f}★ / α ${"%.2f".format(e.alpha ?: 0f)} / ${"%.2f".format(e.mBefore ?: 0f)}→${"%.2f".format(e.mAfter ?: 0f)}${if (e.reviewFail) " / 复习失败" else ""}"
                         }
                         Text(line, fontSize = 11.sp, color = CInk, modifier = Modifier.padding(top = 3.dp))
+                    }
+                    if (evidenceHasMore) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    loadingMoreEvidence = true
+                                    val beforeId = evList.lastOrNull()?.id
+                                    val more = App.dao.evidencePage(beforeId, 25)
+                                    evList = evList + more
+                                    evidenceHasMore = more.size == 25
+                                    loadingMoreEvidence = false
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            enabled = !loadingMoreEvidence
+                        ) { Text(if (loadingMoreEvidence) "正在加载…" else "加载更早记录") }
                     }
                 }
                 Spacer(Modifier.height(8.dp))

@@ -3,12 +3,19 @@ package com.family.tutor
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import androidx.room.Room
+import androidx.room.withTransaction
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.WeekFields
+import kotlin.random.Random
 
 /** 全局容器：数据库、配置、设置读写。所有数据存本机。 */
 object App {
@@ -19,16 +26,29 @@ object App {
     fun init(context: Context) {
         if (::db.isInitialized) return
         ctx = context.applicationContext
-        db = Room.databaseBuilder(ctx, AppDb::class.java, "tutor.db").build()
+        db = Room.databaseBuilder(ctx, AppDb::class.java, "tutor.db")
+            .addMigrations(AppDb.MIGRATION_1_2)
+            .build()
         dao = db.dao()
     }
 }
 
 object Prefs {
     suspend fun grade(): String = App.dao.setting("grade") ?: ""
-    suspend fun apiKey(): String = App.dao.setting("api_key") ?: ""
+    suspend fun apiKey(): String {
+        val stored = App.dao.setting("api_key") ?: return ""
+        if (stored.isBlank()) return ""
+        if (LocalSecretVault.isEncrypted(stored)) return runCatching { LocalSecretVault.decrypt(stored) }.getOrDefault("")
+        // Upgrade keys written by earlier builds without ever re-saving plaintext.
+        val encrypted = LocalSecretVault.encrypt(stored)
+        App.dao.putSetting(Setting("api_key", encrypted))
+        return stored
+    }
     suspend fun parentPinHash(): String = App.dao.setting("parent_pin") ?: ""
-    suspend fun set(k: String, v: String) = App.dao.putSetting(Setting(k, v))
+    suspend fun set(k: String, v: String) {
+        val value = if (k == "api_key" && v.isNotBlank()) LocalSecretVault.encrypt(v) else v
+        App.dao.putSetting(Setting(k, value))
+    }
 }
 
 object Repo {
@@ -41,121 +61,166 @@ object Repo {
         }
     }
 
-    /** 保存一次真实作答（普通/复习），写证据并更新掌握度与 FSRS。 */
+    /** 保存一次真实作答（普通/复习），写证据并更新掌握度与复习间隔。 */
     suspend fun saveQuizEvidence(
         nodeId: String,
         questionId: Long,
         attemptId: Long?,
+        attempt: Attempt? = null,
         aiVerdict: Boolean,
         selfReport: Float,
         hintTier: String,
         d0: Int,
         isReview: Boolean,
         reviewFail: Boolean = false,
-        tagJson: String = "{}"
+        tagJson: String = "{}",
+        weeklyKey: String? = null
     ): Evidence {
         val now = System.currentTimeMillis()
-        val old = App.dao.mastery(nodeId) ?: MasteryState(nodeId = nodeId)
-        var applied = MasteryEngine.applyQuiz(old, now, aiVerdict, selfReport, hintTier, d0, isReview)
-        if (isReview) {
-            applied = if (aiVerdict) Fsrs.scheduleOnSuccess(applied, now) else Fsrs.scheduleOnFail(applied, now)
-        } else {
-            // 让新学的知识点排进之后的周场
-            if (applied.dueDate == null) {
+        return App.db.withTransaction {
+            val persistedAttemptId = attempt?.let { App.dao.insertAttempt(it.copy(questionId = questionId)) } ?: attemptId
+            val old = App.dao.mastery(nodeId) ?: MasteryState(nodeId = nodeId)
+            var applied = MasteryEngine.applyQuiz(old, now, aiVerdict, selfReport, hintTier, d0, isReview)
+            if (isReview) {
+                applied = if (aiVerdict) IntervalScheduler.scheduleOnSuccess(applied, now) else IntervalScheduler.scheduleOnFail(applied, now)
+            } else if (applied.dueDate == null) {
+                // 让新学的知识点排进之后的周场
                 applied = applied.copy(
                     dueDate = now + 2 * DAY_MS,
                     fsrsS = if (applied.fsrsS <= 0f) 1f else applied.fsrsS,
                     fsrsIntervalDays = if (applied.fsrsIntervalDays <= 0f) 2f else applied.fsrsIntervalDays
                 )
             }
+            val ev = Evidence(
+                ts = now, kind = K_QUIZ, nodeId = nodeId, questionId = questionId, attemptId = persistedAttemptId,
+                aiVerdict = if (aiVerdict) 1f else 0f, selfReport = selfReport, hintTier = hintTier,
+                d0 = d0.toFloat(), alpha = MasteryEngine.alpha(old.nQuiz),
+                mBefore = old.m, mAfter = applied.m,
+                source = if (isReview) "review" else "normal", reviewFail = reviewFail, tagJson = tagJson
+            )
+            val id = App.dao.insertEvidence(ev)
+            App.dao.upsertMastery(applied)
+            if (isReview) removeFromWeeklyPack(persistedQuestionId = questionId, weekKey = weeklyKey ?: weeklySessionKey(now), now = now)
+            ev.copy(id = id)
         }
-        val ev = Evidence(
-            ts = now, kind = K_QUIZ, nodeId = nodeId, questionId = questionId, attemptId = attemptId,
-            aiVerdict = if (aiVerdict) 1f else 0f, selfReport = selfReport, hintTier = hintTier,
-            d0 = d0.toFloat(), alpha = MasteryEngine.alpha(old.nQuiz),
-            mBefore = old.m, mAfter = applied.m,
-            source = if (isReview) "review" else "normal", reviewFail = reviewFail, tagJson = tagJson
-        )
-        val id = App.dao.insertEvidence(ev)
-        App.dao.upsertMastery(applied)
-        return ev.copy(id = id)
     }
 
     suspend fun saveSeedGap(nodeId: String, questionId: Long): Evidence {
         val now = System.currentTimeMillis()
-        val old = App.dao.mastery(nodeId) ?: MasteryState(nodeId = nodeId)
-        val applied = MasteryEngine.applySeedGap(old, now)
-        val ev = Evidence(
-            ts = now, kind = K_SEED_GAP, nodeId = nodeId, questionId = questionId,
-            hintTier = MasteryEngine.SOLUTION, source = "initial_profile"
-        )
-        val id = App.dao.insertEvidence(ev)
-        App.dao.upsertMastery(applied)
-        return ev.copy(id = id)
+        return App.db.withTransaction {
+            val old = App.dao.mastery(nodeId) ?: MasteryState(nodeId = nodeId)
+            val applied = MasteryEngine.applySeedGap(old, now)
+            val ev = Evidence(
+                ts = now, kind = K_SEED_GAP, nodeId = nodeId, questionId = questionId,
+                hintTier = MasteryEngine.SOLUTION, source = "initial_profile"
+            )
+            val id = App.dao.insertEvidence(ev)
+            App.dao.upsertMastery(applied)
+            ev.copy(id = id)
+        }
+    }
+
+    /** Upgrade startup reconciliation: snapshots are rebuilt from the append-only evidence log. */
+    suspend fun reconcileMastery() {
+        App.db.withTransaction {
+            val byNode = App.dao.allEvidence().groupBy { it.nodeId }
+            val now = System.currentTimeMillis()
+            for (node in App.dao.nodes()) {
+                val events = byNode[node.id].orEmpty()
+                if (events.isNotEmpty()) {
+                    App.dao.upsertMastery(MasteryEngine.replay(node.id, events, now).copy(recomputedAt = now))
+                }
+            }
+        }
     }
 
     /** 为到期且启用模板的节点补变式题（离线模板，确定性）。 */
     suspend fun ensureDueVariants(now: Long, masteries: List<MasteryState>, questions: List<Question>): List<Question> {
         val out = questions.toMutableList()
-        val have = questions.filter { it.source == "variant" }.mapNotNull { parseIds(it.nodeIds).firstOrNull() }.toSet()
         for (st in masteries) {
             if (st.nQuiz <= 0 || st.graduatedAt != null || (st.dueDate ?: 0L) > now) continue
-            if (st.nodeId in have) continue
             val node = App.dao.node(st.nodeId) ?: continue
             if (!node.variantEnabled) continue
-            val q = VariantTemplates.generate(node.id, now) ?: continue
-            val newId = App.dao.insertQuestion(q.copy(createdAt = now))
-            out.add(q.copy(id = newId))
-            App.dao.insertPack(ReviewPack(nodeId = node.id, weekKey = "w" + (now / (7 * DAY_MS)), questionIds = idsJson(listOf(newId.toString())), generatedAt = now))
+            val variants = out.filter { it.source == "variant" && parseIds(it.nodeIds).firstOrNull() == node.id }.toMutableList()
+            val stems = variants.map { it.stemText }.toMutableSet()
+            while (variants.size < 2) {
+                var candidate: Question? = null
+                for (attempt in 0 until 16) {
+                    val seed = now + variants.size * 104_729L + attempt * 37L
+                    val generated = VariantTemplates.generate(node.id, now, Random(seed))
+                    if (generated != null && generated.stemText !in stems) {
+                        candidate = generated
+                        break
+                    }
+                }
+                val q = candidate ?: break
+                val newId = App.dao.insertQuestion(q.copy(createdAt = now))
+                val saved = q.copy(id = newId)
+                out.add(saved)
+                variants.add(saved)
+                stems.add(saved.stemText)
+            }
         }
         return out
     }
 
     suspend fun buildWeekly(now: Long = System.currentTimeMillis()): List<Long> {
+        val weekKey = weeklySessionKey(now)
+        App.dao.weeklyPack(weekKey)?.let { cached ->
+            if (cached.consumedAt != null) return emptyList()
+            return parseIds(cached.questionIds).mapNotNull { it.toLongOrNull() }
+        }
         val masteries = App.dao.allMastery()
         var questions = App.dao.allQuestions()
         questions = ensureDueVariants(now, masteries, questions)
         val evidences = App.dao.allEvidence()
-        return SessionBuilder.buildWeeklySession(now, masteries, questions, evidences)
+        val ids = SessionBuilder.buildWeeklySession(now, masteries, questions, evidences)
+        if (ids.isEmpty()) return emptyList()
+        return App.db.withTransaction {
+            val racedCache = App.dao.weeklyPack(weekKey)
+            if (racedCache != null) {
+                if (racedCache.consumedAt != null) emptyList()
+                else parseIds(racedCache.questionIds).mapNotNull { it.toLongOrNull() }
+            } else {
+                val participants = ids.mapNotNull { qid -> questions.firstOrNull { it.id == qid } }
+                    .flatMap { parseIds(it.nodeIds).take(1) }.distinct()
+                for (nodeId in participants) {
+                    App.dao.insertPack(
+                        ReviewPack(nodeId = nodeId, weekKey = weekKey, questionIds = idsJson(ids.map { it.toString() }), generatedAt = now)
+                    )
+                }
+                ids
+            }
+        }
+    }
+
+    suspend fun consumeWeekly(weekKey: String? = null) {
+        val now = System.currentTimeMillis()
+        App.dao.consumeWeeklyPack(weekKey ?: weeklySessionKey(now), now)
+    }
+
+    fun currentWeeklyKey(now: Long = System.currentTimeMillis()): String = weeklySessionKey(now)
+
+    private fun weeklySessionKey(now: Long): String {
+        val date = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+        val isoWeek = WeekFields.ISO
+        return "session_v2_${date.get(isoWeek.weekBasedYear())}w${date.get(isoWeek.weekOfWeekBasedYear())}"
+    }
+
+    private suspend fun removeFromWeeklyPack(persistedQuestionId: Long, weekKey: String, now: Long) {
+        val cached = App.dao.weeklyPack(weekKey) ?: return
+        if (cached.consumedAt != null) return
+        val ids = parseIds(cached.questionIds).mapNotNull { it.toLongOrNull() }
+        if (persistedQuestionId !in ids) return
+        val remaining = ids.filterNot { it == persistedQuestionId }
+        App.dao.updateWeeklyQuestions(weekKey, idsJson(remaining.map { it.toString() }))
+        if (remaining.isEmpty()) App.dao.consumeWeeklyPack(weekKey, now)
     }
 
     /** 用本地库计算 7 天 / 30 天报告数据。 */
     suspend fun weeklyReportData(days: Int, now: Long = System.currentTimeMillis()): ReportData {
-        val since = now - days * DAY_MS
-        val evidences = App.dao.allEvidence().filter { it.ts >= since && it.kind == K_QUIZ }
         val nodes = App.dao.nodes().associateBy { it.id }
-        val masteries = App.dao.allMastery()
-        val quizCount = evidences.size
-        val allEv = App.dao.allEvidence().filter { it.kind == K_QUIZ }
-        val mWithBefore = mutableListOf<ReportRow>()
-        for (st in masteries) {
-            val node = nodes[st.nodeId] ?: continue
-            if (st.nQuiz == 0) continue
-            val evs = allEv.filter { it.nodeId == st.nodeId }
-            val lastBefore = evs.maxByOrNull { it.ts }?.mBefore ?: 0f
-            mWithBefore.add(
-                ReportRow(
-                    nodeId = st.nodeId, name = node.name, subject = node.subject, m = st.m, prev = lastBefore,
-                    nQuiz = st.nQuiz, graduated = st.graduatedAt != null, seedGap = st.seedGapOpen
-                )
-            )
-        }
-        val sortedWeak = mWithBefore.sortedBy { it.m }.take(8)
-        val dist = evidences.groupingBy { causeOf(it.tagJson) }.eachCount().toList().sortedByDescending { it.second }
-        val selfAvg = evidences.mapNotNull { it.selfReport }.average().takeIf { !it.isNaN() } ?: 0.0
-        val aiAvg = evidences.mapNotNull { it.aiVerdict }.average().takeIf { !it.isNaN() } ?: 0.0
-        val gaps = evidences.filter { (it.ds ?: 0f) > 0f && (it.d0 ?: 0f) > 0f && (it.ds ?: 0f) - (it.d0 ?: 0f) >= 2f }
-            .mapNotNull { e -> nodes[e.nodeId]?.let { it.name to "主观${e.ds}★ / 客观${e.d0}★" } }.distinct()
-        return ReportData(
-            days = days, quizCount = quizCount,
-            rows = mWithBefore.sortedBy { it.m },
-            weakTop = sortedWeak,
-            causeDist = dist,
-            selfAvg = selfAvg, aiAvg = aiAvg,
-            hiddenGaps = gaps,
-            newNodes = masteries.count { it.nQuiz > 0 },
-            graduated = masteries.count { it.graduatedAt != null }
-        )
+        return ReportCalculator.calculate(days, now, nodes, App.dao.allEvidence())
     }
 
     fun causeOf(tagJson: String): String = runCatching {
@@ -180,6 +245,60 @@ data class ReportData(
     val newNodes: Int, val graduated: Int
 )
 
+/** Pure period calculation so the displayed report can be verified from evidence alone. */
+object ReportCalculator {
+    fun calculate(
+        days: Int,
+        now: Long,
+        nodes: Map<String, KnowledgeNode>,
+        evidence: List<Evidence>
+    ): ReportData {
+        val periodDays = days.coerceAtLeast(1)
+        val since = now - periodDays * DAY_MS
+        val all = evidence.filter { it.ts <= now }
+        val period = all.filter { it.ts >= since && it.kind == K_QUIZ }
+        val rows = mutableListOf<ReportRow>()
+        val graduatedThisPeriod = mutableSetOf<String>()
+        val newThisPeriod = mutableSetOf<String>()
+        for ((nodeId, events) in all.groupBy { it.nodeId }) {
+            val node = nodes[nodeId] ?: continue
+            if (events.none { it.kind == K_QUIZ || it.kind == K_MIGRATION }) continue
+            val before = MasteryEngine.replay(nodeId, events.filter { it.ts < since }, since)
+            val current = MasteryEngine.replay(nodeId, events, now)
+            val activity = events.filter { it.kind == K_QUIZ && it.ts >= since }
+            if (before.nQuiz == 0 && activity.isNotEmpty()) newThisPeriod.add(nodeId)
+            if (before.graduatedAt == null && current.graduatedAt != null && current.graduatedAt >= since) {
+                graduatedThisPeriod.add(nodeId)
+            }
+            rows.add(
+                ReportRow(
+                    nodeId = nodeId, name = node.name, subject = node.subject,
+                    m = current.m, prev = before.m, nQuiz = activity.size,
+                    graduated = current.graduatedAt != null, seedGap = current.seedGapOpen
+                )
+            )
+        }
+        val ordered = rows.sortedBy { it.m }
+        val selfAvg = period.mapNotNull { it.selfReport }.average().takeIf { !it.isNaN() } ?: 0.0
+        val aiAvg = period.mapNotNull { it.aiVerdict }.average().takeIf { !it.isNaN() } ?: 0.0
+        val gaps = period.filter { (it.ds ?: 0f) > 0f && (it.d0 ?: 0f) > 0f && (it.ds ?: 0f) - (it.d0 ?: 0f) >= 2f }
+            .mapNotNull { e -> nodes[e.nodeId]?.let { it.name to "主观${e.ds}★ / 客观${e.d0}★" } }.distinct()
+        val causes = period.groupingBy { Repo.causeOf(it.tagJson) }.eachCount().toList().sortedByDescending { it.second }
+        return ReportData(
+            days = periodDays,
+            quizCount = period.size,
+            rows = ordered,
+            weakTop = ordered.take(8),
+            causeDist = causes,
+            selfAvg = selfAvg,
+            aiAvg = aiAvg,
+            hiddenGaps = gaps,
+            newNodes = newThisPeriod.size,
+            graduated = graduatedThisPeriod.size
+        )
+    }
+}
+
 /** 文件与图片工具。 */
 object Files {
     fun photosDir(ctx: Context): File = File(ctx.filesDir, "photos").apply { mkdirs() }
@@ -203,6 +322,20 @@ object Files {
         while (maxDim / sample > maxSide * 2) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         var bmp = BitmapFactory.decodeFile(path, opts) ?: return ""
+        val orientation = runCatching {
+            ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> { matrix.setRotate(180f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.setRotate(90f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.setRotate(-90f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
+        }
+        if (!matrix.isIdentity) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
         val curMax = maxOf(bmp.width, bmp.height)
         if (curMax > maxSide) {
             val scale = maxSide.toFloat() / curMax

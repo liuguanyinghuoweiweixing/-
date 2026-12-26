@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>学习辅导 · UI 重设计原型</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="i-home"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></g>
+    <g id="i-camera"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></g>
+    <g id="i-book"><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h9"/></g>
+    <g id="i-clock"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></g>
+    <g id="i-head"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="7" rx="2"/><rect x="17" y="13" width="4" height="7" rx="2"/></g>
+    <g id="i-gear"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></g>
+    <g id="i-lock"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></g>
+    <g id="i-check"><path d="M5 12.5 10 17l9-10"/></g>
+    <g id="i-alert"><circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16h.01"/></g>
+    <g id="i-back"><path d="M14 6 8 12l6 6"/></g>
+    <g id="i-speaker"><path d="M4 10v4h3l5 4V6L7 10z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></g>
+    <g id="i-mic"><rect x="9" y="4" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3"/></g>
+    <g id="i-image"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 16l5-5 4 4 3-3 4 4"/></g>
+    <g id="i-plus"><path d="M12 5v14M5 12h14"/></g>
+    <g id="i-close"><path d="M6 6l12 12M18 6 6 18"/></g>
+    <g id="i-search"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></g>
+    <g id="i-right"><path d="M9 6l6 6-6 6"/></g>
+    <g id="i-moon"><path d="M20 14.5A8 8 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></g>
+    <g id="i-sun"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></g>
+    <g id="i-split"><path d="M4 6h7M4 12h7M4 18h7M14 6h6M14 12h6M14 18h6"/></g>
+    <g id="i-download"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></g>
+  </defs>
+</svg>
+
+<div class="stage">
+  <div class="console" id="console">
+    <div class="console__group"><span class="console__label">页面</span><span id="c-pages"></span></div>
+    <div class="console__group"><span class="console__label">状态</span><span id="c-states"></span></div>
+    <div class="console__group"><span class="console__label">主题</span>
+      <select id="c-accent">
+        <option value="blue">1 · 蓝（默认）</option>
+        <option value="teal">2 · 青</option>
+        <option value="indigo">3 · 靛</option>
+        <option value="violet">4 · 紫</option>
+        <option value="amber">5 · 琥珀</option>
+        <option value="slate">6 · 灰</option>
+        <option value="plum">7 · 紫褐（本项目）</option>
+      </select>
+    </div>
+    <div class="console__group"><span class="console__label">外观</span><span id="c-mode"></span></div>
+    <div class="console__group"><span class="console__label">方向</span><span id="c-orient"></span></div>
+  </div>
+
+  <div class="device" id="device" data-orient="landscape" data-accent="blue" data-mode="light">
+    <div class="app">
+
+      <!-- ================= 侧边栏 ================= -->
+      <nav class="rail" aria-label="主导航">
+        <div class="rail__brand"><span class="rail__logo">辅</span></div>
+        <button class="rail__item" data-nav="home" aria-current="page">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-home"/></svg>首页
+        </button>
+        <button class="rail__item" data-nav="capture">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-camera"/></svg>拍题
+        </button>
+        <button class="rail__item" data-nav="mistakes">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg>错题集
+        </button>
+        <button class="rail__item" data-nav="review">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-clock"/></svg>复习
+        </button>
+        <button class="rail__item" data-nav="vocab">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-head"/></svg>听写
+        </button>
+        <span class="rail__spacer"></span>
+        <button class="rail__item" data-nav="settings">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-gear"/></svg>设置
+        </button>
+      </nav>
+
+      <!-- ================= 主区 ================= -->
+      <main class="main">
+        <header class="topbar" id="topbar"></header>
+
+        <!-- ---------- 首页 ---------- -->
+        <section class="page" id="p-home">
+          <div class="card card--tonal tone-accent">
+            <div class="hstack">
+              <div>
+                <div style="font-size:var(--t-display);font-weight:600">下午好</div>
+                <div class="small tone-muted" id="home-sub">九上 · 上次练了 3 个单词 · 本周还没有复习</div>
+              </div>
+              <span class="spacer"></span>
+              <span class="cap tone-muted" id="home-date"></span>
+            </div>
+            <div class="stack" style="margin-top:var(--s-4)">
+              <button class="btn btn--primary btn--block" data-go="capture" data-mode="blank">拍一道还没做的题</button>
+              <button class="btn btn--ghost btn--block" data-go="capture" data-mode="attempted">我做过了，帮我看看</button>
+            </div>
+            <div class="cap tone-muted" style="margin-top:var(--s-3)">还没做 → 先给提示　·　做过了 → 帮我看看卡点</div>
+          </div>
+
+          <div class="stats" style="margin-top:var(--s-4)" id="home-stats"></div>
+
+          <div class="grid grid--3" style="margin-top:var(--s-4)" id="home-entries"></div>
+
+          <div id="home-recent"></div>
+
+          <p class="cap" style="margin-top:var(--s-4)">说明：拍照解题与讲解需要联网（DeepSeek）；听写、看错题、做已缓存的复习题可离线。</p>
+        </section>
+
+        <!-- ---------- 设置 ---------- -->
+        <section class="page" id="p-settings" hidden>
+          <div class="card">
+            <div class="card__title" id="set-grade-label">当前学段（必选一次，决定能用哪些方法）</div>
+            <div class="seg seg--fill" id="set-grade" role="radiogroup" aria-labelledby="set-grade-label"></div>
+            <p class="cap" style="margin-top:var(--s-3)">学段变更需二次确认，并会改变 AI 能用的方法范围。</p>
+          </div>
+
+          <div class="card">
+            <div class="card__title">DeepSeek API Key（自带 Key）</div>
+            <p class="card__hint" style="margin-bottom:var(--s-3)">只保存在本机；保存后仅显示末 4 位。加密只能防误看，不能抵御已取得设备控制权的人，请勿共用。</p>
+            <label class="field">
+              <span class="field__label" id="key-label">API Key</span>
+              <input class="input" id="key-input" type="password" placeholder="sk-...">
+            </label>
+            <label class="hstack small check-field" style="margin-top:var(--s-3)">
+              <input type="checkbox" id="key-show"> 显示输入内容
+            </label>
+            <div class="hstack" style="margin-top:var(--s-4)">
+              <button class="btn btn--primary" id="key-save">保存设置</button>
+              <button class="btn btn--ghost" id="key-clear">清除本机 Key</button>
+            </div>
+            <div id="key-msg" role="status" aria-live="polite" aria-atomic="true" style="margin-top:var(--s-3)"></div>
+          </div>
+
+          <div class="card">
+            <div class="card__title" id="set-mode-label">外观</div>
+            <div class="seg" id="set-mode" role="radiogroup" aria-labelledby="set-mode-label"></div>
+            <div class="card__title" id="set-accent-label" style="margin-top:var(--s-4)">主题</div>
+            <div class="hstack hstack--wrap" id="set-accent" role="group" aria-labelledby="set-accent-label"></div>
+          </div>
+
+          <div class="card">
+            <div class="card__title">隐私与上传说明</div>
+            <details>
+              <summary class="small" style="cursor:pointer">拍照解题时题目照片会发送至 DeepSeek 用于识别与讲解</summary>
+              <p class="card__hint" style="margin-top:var(--s-3)">只有发起 AI 请求时照片才会离开设备；不申请通讯录、位置、全量存储权限；每次调用记录时间、用途、图片数，可在家长模式查看上传记录。</p>
+            </details>
+          </div>
+
+          <div class="card">
+            <div class="card__title">关于</div>
+            <p class="card__hint">学习辅导 v0.2（M1–M3）。数据只存在本机。</p>
+            <p class="card__hint" id="about-key" style="margin-top:6px">已配置 Key：否</p>
+            <div class="hstack" style="margin-top:var(--s-4)">
+              <button class="btn btn--ghost btn--sm" data-go="parent">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-lock"/></svg>
+                家长模式
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ---------- 拍题 ---------- -->
+        <section class="page page--fill" id="p-capture" hidden></section>
+
+        <!-- ---------- 解题引导 ---------- -->
+        <section class="page page--fill" id="p-guide" hidden></section>
+
+        <!-- ---------- 错题集 ---------- -->
+        <section class="page" id="p-mistakes" hidden></section>
+
+        <!-- ---------- 本周复习 ---------- -->
+        <section class="page page--fill" id="p-review" hidden></section>
+
+        <!-- ---------- 英语听写 ---------- -->
+        <section class="page" id="p-vocab" hidden></section>
+
+        <!-- ---------- 听写中 ---------- -->
+        <section class="page" id="p-dictation" hidden></section>
+
+        <!-- ---------- 家长模式 ---------- -->
+        <section class="page" id="p-parent" hidden></section>
+      </main>
+    </div>
+
+    <div id="status-announcer" class="sr" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div class="scrim" id="scrim" hidden></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

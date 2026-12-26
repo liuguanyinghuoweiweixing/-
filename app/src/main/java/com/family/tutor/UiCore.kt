@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,22 +27,46 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.family.tutor.ui.theme.AccentTheme
+import com.family.tutor.ui.theme.Chrome
+import com.family.tutor.ui.theme.ChromeDark
+import com.family.tutor.ui.theme.ChromeLight
+import com.family.tutor.ui.theme.Radius
+import com.family.tutor.ui.theme.Space
+import com.family.tutor.ui.theme.Tone
+import com.family.tutor.ui.theme.ToneDark
+import com.family.tutor.ui.theme.TypeSize
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// ---------- 主题色 ----------
-val CInk = Color(0xFF1F2430)
-val CPrimary = Color(0xFF2F4F7F)
-val CAccent = Color(0xFF0B7285)
-val CBg = Color(0xFFF3F6FA)
-val CCard = Color(0xFFFFFFFF)
-val CBorder = Color(0xFFC9D3E0)
-val CMuted = Color(0xFF5B6472)
-val COk = Color(0xFF1E7A46)
-val CWarn = Color(0xFFB35C00)
+// ---------- 主题色：来自 docs/ui-redesign/DesignTokens.kt ----------
+data class ThemeController(
+    val accent: AccentTheme,
+    val mode: String,
+    val setAccent: (AccentTheme) -> Unit,
+    val setMode: (String) -> Unit
+)
+
+private val LocalChrome = staticCompositionLocalOf { ChromeLight.getValue(AccentTheme.Blue) }
+private val LocalDarkMode = staticCompositionLocalOf { false }
+private val LocalThemeController = staticCompositionLocalOf<ThemeController> {
+    error("ThemeController is not provided")
+}
+
+val CInk: Color @Composable get() = LocalChrome.current.inkPrimary
+val CPrimary: Color @Composable get() = LocalChrome.current.accent
+val CAccent: Color @Composable get() = LocalChrome.current.accentInk
+val COnAccent: Color @Composable get() = LocalChrome.current.onAccent
+val CBg: Color @Composable get() = LocalChrome.current.surfaceApp
+val CCard: Color @Composable get() = LocalChrome.current.surfaceCard
+val CBorder: Color @Composable get() = LocalChrome.current.borderDefault
+val CMuted: Color @Composable get() = LocalChrome.current.inkMuted
+val COk: Color @Composable get() = if (LocalDarkMode.current) ToneDark.successInk else Tone.successInk
+val CWarn: Color @Composable get() = if (LocalDarkMode.current) ToneDark.urgentInk else Tone.urgentInk
+val CError: Color @Composable get() = if (LocalDarkMode.current) ToneDark.dangerInk else Tone.dangerInk
 
 data class Route(val name: String)
 
@@ -67,12 +92,12 @@ fun fmtTime(ts: Long): String = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).fo
 @Composable
 fun Btn(text: String, primary: Boolean = true, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     if (primary) {
-        Button(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-            Text(text, fontSize = 16.sp)
+        Button(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(Radius.md)) {
+            Text(text, fontSize = TypeSize.btn)
         }
     } else {
-        OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-            Text(text, fontSize = 16.sp, color = CPrimary)
+        OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(Radius.md)) {
+            Text(text, fontSize = TypeSize.btn, color = CPrimary)
         }
     }
 }
@@ -82,9 +107,9 @@ fun Card2(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(CCard, RoundedCornerShape(12.dp))
-            .border(1.dp, CBorder, RoundedCornerShape(12.dp))
-            .padding(14.dp),
+            .background(CCard, RoundedCornerShape(Radius.md))
+            .border(1.dp, CBorder, RoundedCornerShape(Radius.md))
+            .padding(Space.S4),
         content = content
     )
 }
@@ -93,13 +118,15 @@ fun Card2(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 fun Page(title: String, nav: Nav, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().background(CBg)) {
         Row(
-            Modifier.fillMaxWidth().background(CPrimary).padding(horizontal = 10.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().background(CPrimary).padding(horizontal = Space.S3, vertical = Space.S2),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("‹ 返回", color = Color.White, fontSize = 16.sp, modifier = Modifier.clickable {
-                if (nav.stack.size > 1) nav.pop() else nav.home()
-            }.padding(6.dp))
-            Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
+            TextButton(
+                onClick = { if (nav.stack.size > 1) nav.pop() else nav.home() },
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+            ) { Text("‹ 返回", color = COnAccent, fontSize = TypeSize.btn) }
+            Text(title, color = COnAccent, fontSize = TypeSize.title, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = Space.S2))
         }
         val base = Modifier.fillMaxSize().padding(14.dp)
         Column(if (scroll) base.verticalScroll(rememberScrollState()) else base) {
@@ -114,7 +141,7 @@ fun Thumb(path: String?, modifier: Modifier = Modifier) {
     val bmp = remember(path) { runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
     if (bmp != null) {
         Image(
-            bitmap = bmp.asImageBitmap(), contentDescription = null,
+            bitmap = bmp.asImageBitmap(), contentDescription = "题目照片",
             modifier = modifier.height(170.dp).fillMaxWidth().border(1.dp, CBorder, RoundedCornerShape(8.dp)),
             contentScale = ContentScale.Crop
         )
@@ -140,30 +167,73 @@ fun TutorApp() {
     BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
     val ctx = LocalContext.current
     var ready by remember { mutableStateOf(false) }
+    var accent by remember { mutableStateOf(AccentTheme.Blue) }
+    var appearance by remember { mutableStateOf("system") }
 
     LaunchedEffect(Unit) {
         App.init(ctx)
         Repo.seedIfNeeded()
+        accent = runCatching { AccentTheme.valueOf(App.dao.setting("theme_accent") ?: AccentTheme.Blue.name) }
+            .getOrDefault(AccentTheme.Blue)
+        appearance = App.dao.setting("theme_mode")?.takeIf { it in setOf("system", "light", "dark") } ?: "system"
         ready = true
         if (Prefs.grade().isBlank()) nav.push("settings")
     }
 
-    MaterialTheme {
-        Surface(Modifier.fillMaxSize(), color = CBg) {
-            if (!ready) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            } else {
-                when (nav.stack.last().name) {
-                    "home" -> HomeScreen(nav)
-                    "settings" -> SettingsScreen(nav)
-                    "capture" -> CaptureScreen(nav)
-                    "guide" -> GuideScreen(nav)
-                    "mistakes" -> MistakeBookScreen(nav)
-                    "review" -> ReviewScreen(nav)
-                    "parent" -> ParentScreen(nav)
-                    "vocab" -> VocabScreen(nav)
-                    "dictation" -> DictationScreen(nav)
-                    else -> HomeScreen(nav)
+    val dark = when (appearance) {
+        "dark" -> true
+        "light" -> false
+        else -> isSystemInDarkTheme()
+    }
+    val chrome = (if (dark) ChromeDark else ChromeLight)[accent]
+        ?: (if (dark) ChromeDark else ChromeLight).getValue(AccentTheme.Blue)
+    val controller = ThemeController(
+        accent = accent,
+        mode = appearance,
+        setAccent = { accent = it },
+        setMode = { appearance = it }
+    )
+    val colorScheme = if (dark) {
+        darkColorScheme(
+            primary = chrome.accent, onPrimary = chrome.onAccent,
+            secondary = chrome.accentHover, onSecondary = chrome.onAccent,
+            background = chrome.surfaceApp, onBackground = chrome.inkPrimary,
+            surface = chrome.surfaceCard, onSurface = chrome.inkPrimary,
+            surfaceVariant = chrome.surfaceDim, onSurfaceVariant = chrome.inkSecondary,
+            outline = chrome.borderDefault
+        )
+    } else {
+        lightColorScheme(
+            primary = chrome.accent, onPrimary = chrome.onAccent,
+            secondary = chrome.accentHover, onSecondary = chrome.onAccent,
+            background = chrome.surfaceApp, onBackground = chrome.inkPrimary,
+            surface = chrome.surfaceCard, onSurface = chrome.inkPrimary,
+            surfaceVariant = chrome.surfaceDim, onSurfaceVariant = chrome.inkSecondary,
+            outline = chrome.borderDefault
+        )
+    }
+    CompositionLocalProvider(
+        LocalChrome provides chrome,
+        LocalDarkMode provides dark,
+        LocalThemeController provides controller
+    ) {
+        MaterialTheme(colorScheme = colorScheme) {
+            Surface(Modifier.fillMaxSize(), color = CBg) {
+                if (!ready) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                } else {
+                    when (nav.stack.last().name) {
+                        "home" -> HomeScreen(nav)
+                        "settings" -> SettingsScreen(nav)
+                        "capture" -> CaptureScreen(nav)
+                        "guide" -> GuideScreen(nav)
+                        "mistakes" -> MistakeBookScreen(nav)
+                        "review" -> ReviewScreen(nav)
+                        "parent" -> ParentScreen(nav)
+                        "vocab" -> VocabScreen(nav)
+                        "dictation" -> DictationScreen(nav)
+                        else -> HomeScreen(nav)
+                    }
                 }
             }
         }
@@ -173,6 +243,7 @@ fun TutorApp() {
 @Composable
 fun HomeScreen(nav: Nav) {
     val ctx = LocalContext.current
+    val wideLayout = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 840
     var grade by remember { mutableStateOf("") }
     var nodes by remember { mutableStateOf(0) }
     var mistakes by remember { mutableStateOf(0) }
@@ -196,28 +267,22 @@ fun HomeScreen(nav: Nav) {
         Text("当前学段：${grade.ifBlank { "未设置" }} · 知识点 $nodes · 错题 $mistakes · 待复习 $due · 单词 $words",
             fontSize = 13.sp, color = CMuted)
 
-        Card2 {
-            Text("数学", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 15.sp)
-            Spacer(Modifier.height(8.dp))
-            Btn("拍一道还没做的题") { Session.studyMode = "blank"; nav.push("capture") }
-            Spacer(Modifier.height(8.dp))
-            Btn("我做过了，帮我看看", primary = false) { Session.studyMode = "attempted"; nav.push("capture") }
-        }
-        Card2 {
-            Text("复习与记录", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 15.sp)
-            Spacer(Modifier.height(8.dp))
-            Btn("本周复习（周场）", primary = false) { nav.push("review") }
-            Spacer(Modifier.height(8.dp))
-            Btn("错题集", primary = false) { nav.push("mistakes") }
-        }
-        Card2 {
-            Text("英语与家长", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 15.sp)
-            Spacer(Modifier.height(8.dp))
-            Btn("英语听写", primary = false) { nav.push("vocab") }
-            Spacer(Modifier.height(8.dp))
-            Btn("家长模式", primary = false) { nav.push("parent") }
-            Spacer(Modifier.height(8.dp))
-            Btn("设置", primary = false) { nav.push("settings") }
+        if (wideLayout) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Space.S2),
+                verticalAlignment = Alignment.Top
+            ) {
+                HomeMathGroup(nav, Modifier.weight(1f))
+                HomeReviewGroup(nav, Modifier.weight(1f))
+                HomeFamilyGroup(nav, Modifier.weight(1f))
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.S2)) {
+                HomeMathGroup(nav)
+                HomeReviewGroup(nav)
+                HomeFamilyGroup(nav)
+            }
         }
         Text("说明：拍照解题与讲解需要联网（DeepSeek）；听写、看错题、做已缓存的复习题可离线。",
             fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 6.dp))
@@ -225,20 +290,120 @@ fun HomeScreen(nav: Nav) {
 }
 
 @Composable
+private fun HomeGroup(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card2(modifier) {
+        Text(title, fontWeight = FontWeight.Bold, color = CPrimary, fontSize = TypeSize.label)
+        Spacer(Modifier.height(Space.S2))
+        content()
+    }
+}
+
+@Composable
+private fun HomeMathGroup(nav: Nav, modifier: Modifier = Modifier) {
+    HomeGroup("数学", modifier) {
+        Btn("拍一道还没做的题") { Session.studyMode = "blank"; nav.push("capture") }
+        Spacer(Modifier.height(Space.S2))
+        Btn("我做过了，帮我看看", primary = false) { Session.studyMode = "attempted"; nav.push("capture") }
+    }
+}
+
+@Composable
+private fun HomeReviewGroup(nav: Nav, modifier: Modifier = Modifier) {
+    HomeGroup("复习与记录", modifier) {
+        Btn("本周复习（周场）", primary = false) { nav.push("review") }
+        Spacer(Modifier.height(Space.S2))
+        Btn("错题集", primary = false) { nav.push("mistakes") }
+    }
+}
+
+@Composable
+private fun HomeFamilyGroup(nav: Nav, modifier: Modifier = Modifier) {
+    HomeGroup("英语与家长", modifier) {
+        Btn("英语听写", primary = false) { nav.push("vocab") }
+        Spacer(Modifier.height(Space.S2))
+        Btn("家长模式", primary = false) { nav.push("parent") }
+        Spacer(Modifier.height(Space.S2))
+        Btn("设置", primary = false) { nav.push("settings") }
+    }
+}
+
+@Composable
 fun SettingsScreen(nav: Nav) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val themeController = LocalThemeController.current
     var grade by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
+    var keySuffix by remember { mutableStateOf("") }
+    var hasSavedKey by remember { mutableStateOf(false) }
     var savedMsg by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         grade = Prefs.grade()
-        key = Prefs.apiKey()
+        val storedKey = Prefs.apiKey()
+        hasSavedKey = storedKey.isNotBlank()
+        keySuffix = storedKey.takeLast(4)
     }
 
     Page("设置", nav) {
+        Card2 {
+            Text("外观", fontWeight = FontWeight.Bold, color = CPrimary)
+            Text("强调色", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
+            AccentTheme.values().toList().chunked(4).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { option ->
+                        val selected = themeController.accent == option
+                        val buttonModifier = Modifier.weight(1f)
+                        if (selected) Button(
+                            onClick = {
+                                themeController.setAccent(option)
+                                scope.launch { Prefs.set("theme_accent", option.name) }
+                            },
+                            modifier = buttonModifier,
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)
+                        ) { Text(option.label, fontSize = 12.sp) }
+                        else OutlinedButton(
+                            onClick = {
+                                themeController.setAccent(option)
+                                scope.launch { Prefs.set("theme_accent", option.name) }
+                            },
+                            modifier = buttonModifier,
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)
+                        ) { Text(option.label, fontSize = 12.sp) }
+                    }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+            Text("外观模式", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("system" to "跟随系统", "light" to "浅色", "dark" to "夜间").forEach { (mode, label) ->
+                    val selected = themeController.mode == mode
+                    if (selected) Button(
+                        onClick = {
+                            themeController.setMode(mode)
+                            scope.launch { Prefs.set("theme_mode", mode) }
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                    ) { Text(label, fontSize = 12.sp) }
+                    else OutlinedButton(
+                        onClick = {
+                            themeController.setMode(mode)
+                            scope.launch { Prefs.set("theme_mode", mode) }
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                    ) { Text(label, fontSize = 12.sp) }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
         Card2 {
             Text("当前学段（必选一次，决定能用哪些方法）", fontWeight = FontWeight.Bold, color = CPrimary)
             Spacer(Modifier.height(8.dp))
@@ -269,13 +434,24 @@ fun SettingsScreen(nav: Nav) {
             }
             Btn("保存设置") {
                 scope.launch {
-                    if (grade.isNotBlank()) Prefs.set("grade", grade)
-                    if (key.isNotBlank()) Prefs.set("api_key", key.trim())
-                    savedMsg = "已保存" + if (key.isNotBlank()) "（Key 末 4 位：${key.trim().takeLast(4)}）" else ""
+                    try {
+                        if (grade.isNotBlank()) Prefs.set("grade", grade)
+                        if (key.isNotBlank()) {
+                            val trimmed = key.trim()
+                            Prefs.set("api_key", trimmed)
+                            keySuffix = trimmed.takeLast(4)
+                            hasSavedKey = true
+                            key = ""; showKey = false
+                        }
+                        savedMsg = "已保存" + if (hasSavedKey) "（Key 末 4 位：$keySuffix）" else "（尚未配置 Key）"
+                    } catch (e: Exception) {
+                        savedMsg = "保存失败：${e.message ?: "加密存储不可用"}"
+                    }
                 }
             }
+            if (hasSavedKey) Text("当前 Key：•••• $keySuffix", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.height(6.dp))
-            OutlinedButton(onClick = { scope.launch { Prefs.set("api_key", ""); key = ""; savedMsg = "已清除本机 Key" } }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { scope.launch { Prefs.set("api_key", ""); key = ""; keySuffix = ""; hasSavedKey = false; savedMsg = "已清除本机 Key" } }, modifier = Modifier.fillMaxWidth()) {
                 Text("清除本机 Key")
             }
             if (savedMsg.isNotBlank()) Text(savedMsg, color = COk, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
@@ -283,9 +459,9 @@ fun SettingsScreen(nav: Nav) {
         Spacer(Modifier.height(10.dp))
         Card2 {
             Text("关于", fontWeight = FontWeight.Bold, color = CPrimary)
-            Text("学习辅导 v0.1（M1–M3）。数据只存在本机；拍照解题时题目照片会发送至 DeepSeek 用于识别与讲解。",
+            Text("学习辅导 v0.2.0（M1–M3）。数据只存在本机；拍照解题时题目照片会发送至 DeepSeek 用于识别与讲解。",
                 fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
-            Text("已配置 Key：${if (key.isBlank()) "否" else "是（末4位 ${key.takeLast(4)}）"}", fontSize = 13.sp, color = CMuted)
+            Text("已配置 Key：${if (hasSavedKey) "是（末4位 $keySuffix）" else "否"}", fontSize = 13.sp, color = CMuted)
         }
     }
 }
@@ -369,8 +545,13 @@ fun GuideScreen(nav: Nav) {
     var nodeId by remember { mutableStateOf("") }
     var nodeName by remember { mutableStateOf("") }
     var nodeIds by remember { mutableStateOf(listOf<String>()) }
+    var candidateNodes by remember { mutableStateOf(listOf<KnowledgeNode>()) }
+    var parsedSubject by remember { mutableStateOf("unknown") }
+    var problemType by remember { mutableStateOf("") }
+    var answerText by remember { mutableStateOf("") }
+    var parseConfidence by remember { mutableFloatStateOf(0f) }
+    var candidateSearch by remember { mutableStateOf("") }
     var d0 by remember { mutableStateOf(3) }
-    var attemptId by remember { mutableStateOf<Long?>(null) }
     var hint by remember { mutableStateOf("") }
     var stuck by remember { mutableStateOf("") }
     var verdict by remember { mutableStateOf("") }
@@ -458,17 +639,14 @@ fun GuideScreen(nav: Nav) {
                 else -> MasteryEngine.INDEP
             }
             val aiVerdict = if (usedSolution) selfReport >= 0.5f else isCorrect
-            val aid = App.dao.insertAttempt(
-                Attempt(
+            val attempt = Attempt(
                     questionId = qid, entryMode = mode, hintRounds = round,
                     usedFullSolution = usedSolution, selfReport = selfReport,
                     startedAt = now, endedAt = now
-                )
             )
-            attemptId = aid
             val tag = "{\"ai\":{\"cause\":\"${diag?.cause ?: "未归类"}\"}}"
             val ev = Repo.saveQuizEvidence(
-                nodeId = nid, questionId = qid, attemptId = aid,
+                nodeId = nid, questionId = qid, attemptId = null, attempt = attempt,
                 aiVerdict = aiVerdict, selfReport = maxOf(0f, selfReport),
                 hintTier = tier, d0 = d0, isReview = false, tagJson = tag
             )
@@ -499,41 +677,75 @@ fun GuideScreen(nav: Nav) {
         takeAns.launch(uri)
     }
 
+    suspend fun confirmProblem() {
+        val selected = candidateNodes.firstOrNull { it.id == nodeId && it.subject == parsedSubject }
+        if (stem.isBlank()) {
+            err = "请先核对并补全题干。"
+            return
+        }
+        if (selected == null) {
+            err = "请选择与题目学科相符的知识点后再开始。"
+            return
+        }
+        busy = true
+        err = ""
+        try {
+            val g = Prefs.grade().ifBlank { "八上" }
+            nodeId = selected.id
+            nodeName = selected.name
+            if (mode == "blank") {
+                val r = Ai.guideStep(
+                    stem = stem.trim(), nodeName = selected.name, grade = g, allowed = allowedList(),
+                    round = 1, maxRounds = 4, history = "", childAnswerImage = null, personalNote = personalNote()
+                )
+                hint = r.hint; verdict = r.verdict; stuck = r.stuck; round = 1
+                history = "第1轮：AI 给出提示：${r.hint}"
+            } else {
+                val photo = Session.problemPath ?: throw AiException("没有题目照片")
+                val diagRes = Ai.diagnose(stem.trim(), g, photo, Session.draftPath)
+                diag = diagRes
+                verdict = diagRes.verdict
+            }
+            val photo = Session.problemPath ?: throw AiException("没有题目照片")
+            val q = Question(
+                subject = parsedSubject, stemText = stem.trim(), answerText = answerText.trim(),
+                type = problemType, difficultyD0 = d0.coerceIn(1, 5),
+                nodeIds = idsJson(listOf(selected.id)), imagePath = photo,
+                draftImagePath = Session.draftPath, source = "photo", createdAt = System.currentTimeMillis()
+            )
+            questionId = App.dao.insertQuestion(q)
+            nodeIds = listOf(selected.id)
+            phase = "ready"
+        } catch (e: Exception) {
+            err = e.message ?: "题目确认失败"
+            phase = "error"
+        } finally {
+            busy = false
+        }
+    }
+
     LaunchedEffect(Unit) {
         phase = "loading"
         try {
             val g = Prefs.grade().ifBlank { "八上" }
             val photo = Session.problemPath ?: throw AiException("没有题目照片")
             val gradeIdx = gradeIndex(g)
-            var cands = App.dao.nodes().filter { it.subject == "math" && gradeIndex(it.gradeBand) <= gradeIdx }
-            if (cands.isEmpty()) cands = App.dao.nodes().filter { it.subject == "math" }
+            val allNodes = App.dao.nodes()
+            var cands = allNodes.filter { gradeIndex(it.gradeBand) <= gradeIdx }
+            if (cands.isEmpty()) cands = allNodes
+            if (cands.isEmpty()) throw AiException("知识点库为空，暂时无法归类题目")
             val parsed = Ai.parseProblem(photo, g, cands)
-            val now = System.currentTimeMillis()
-            val q = Question(
-                subject = parsed.subject, stemText = parsed.stem, answerText = parsed.answer,
-                type = parsed.type, difficultyD0 = parsed.d0, nodeIds = idsJson(parsed.nodeIds),
-                imagePath = photo, draftImagePath = Session.draftPath, source = "photo", createdAt = now
-            )
-            val qid = App.dao.insertQuestion(q)
-            questionId = qid; stem = parsed.stem; d0 = parsed.d0; nodeIds = parsed.nodeIds
-            val primary = parsed.nodeIds.firstOrNull() ?: ""
-            nodeId = primary
-            nodeName = App.dao.node(primary)?.name ?: ""
-            if (mode == "blank") {
-                val r = Ai.guideStep(
-                    stem = stem, nodeName = nodeName, grade = g, allowed = allowedList(),
-                    round = 1, maxRounds = 4, history = "", childAnswerImage = null, personalNote = personalNote()
-                )
-                hint = r.hint; verdict = r.verdict; stuck = r.stuck; round = 1
-                history = "第1轮：AI 给出提示：${r.hint}"
-            } else {
-                val photoB64 = Files.base64Jpeg(photo)
-                val diagRes = Ai.diagnose(stem.ifBlank { "（题面见照片）" }, g, photo, Session.draftPath)
-                diag = diagRes; verdict = diagRes.verdict
-                val d = diagRes
-                diag = Diagnosis(d.verdict, d.where, d.summary, d.cause)
-            }
-            phase = "ready"
+            candidateNodes = cands
+            stem = parsed.stem
+            answerText = parsed.answer
+            problemType = parsed.type
+            parsedSubject = parsed.subject
+            d0 = parsed.d0
+            parseConfidence = parsed.confidence
+            nodeIds = parsed.nodeIds
+            nodeId = parsed.nodeIds.firstOrNull().orEmpty()
+            nodeName = cands.firstOrNull { it.id == nodeId }?.name.orEmpty()
+            phase = "confirm"
         } catch (e: Exception) {
             err = e.message ?: "识别失败"
             phase = "error"
@@ -554,11 +766,88 @@ fun GuideScreen(nav: Nav) {
                 Card2 {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        Text("AI 正在识别题目并给出第一步…", modifier = Modifier.padding(start = 10.dp), fontSize = 14.sp)
+                        Text("AI 正在识别题目…", modifier = Modifier.padding(start = 10.dp), fontSize = 14.sp)
                     }
                 }
             }
             "error" -> {}
+            "confirm" -> {
+                Card2 {
+                    Text("核对题目与知识点", fontWeight = FontWeight.Bold, color = CPrimary)
+                    Text(
+                        "为避免把题目记到错误知识点，开始辅导前请确认识别结果。",
+                        fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp)
+                    )
+                    Text(
+                        "AI 识别把握度：${(parseConfidence * 100).toInt()}%" +
+                            if (parseConfidence < 0.65f) "（较低，请仔细核对）" else "（仍请核对）",
+                        fontSize = 12.sp, color = if (parseConfidence < 0.65f) CWarn else CMuted,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                    OutlinedTextField(
+                        value = stem, onValueChange = { stem = it; err = "" },
+                        label = { Text("题干（可修改）") }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        minLines = 3
+                    )
+                    Text("学科", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((subject, label) in listOf("math" to "数学", "english" to "英语")) {
+                            val selected = parsedSubject == subject
+                            if (selected) Button(
+                                onClick = { parsedSubject = subject; if (candidateNodes.none { it.id == nodeId && it.subject == subject }) nodeId = ""; candidateSearch = ""; err = "" },
+                                modifier = Modifier.weight(1f)
+                            ) { Text(label) }
+                            else OutlinedButton(
+                                onClick = { parsedSubject = subject; if (candidateNodes.none { it.id == nodeId && it.subject == subject }) nodeId = ""; candidateSearch = ""; err = "" },
+                                modifier = Modifier.weight(1f)
+                            ) { Text(label) }
+                        }
+                    }
+                    Text("难度", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        (1..5).forEach { level ->
+                            if (d0 == level) Button(
+                                onClick = { d0 = level }, modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp)
+                            ) { Text("$level") }
+                            else OutlinedButton(
+                                onClick = { d0 = level }, modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp)
+                            ) { Text("$level") }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = candidateSearch, onValueChange = { candidateSearch = it },
+                        label = { Text("搜索知识点") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    )
+                    val matchingNodes = candidateNodes.filter {
+                        it.subject == parsedSubject &&
+                            (candidateSearch.isBlank() || it.name.contains(candidateSearch.trim(), ignoreCase = true) ||
+                                it.module.contains(candidateSearch.trim(), ignoreCase = true))
+                    }
+                    Text("选择一个知识点", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 6.dp))
+                    matchingNodes.take(20).forEach { candidate ->
+                        val chosen = candidate.id == nodeId
+                        val label = "${candidate.name} · ${candidate.module} · ${candidate.gradeBand}"
+                        if (chosen) Button(
+                            onClick = { nodeId = candidate.id; nodeName = candidate.name; err = "" },
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                        ) { Text(label) }
+                        else OutlinedButton(
+                            onClick = { nodeId = candidate.id; nodeName = candidate.name; err = "" },
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                        ) { Text(label) }
+                    }
+                    if (matchingNodes.isEmpty()) Text("没有匹配项，请换学科或搜索词。", fontSize = 12.sp, color = CMuted)
+                    else if (matchingNodes.size > 20) Text("结果较多，请用搜索框缩小范围。", fontSize = 12.sp, color = CMuted)
+                    Spacer(Modifier.height(8.dp))
+                    Btn("确认并开始辅导", enabled = !busy && stem.isNotBlank() && nodeId.isNotBlank()) {
+                        scope.launch { confirmProblem() }
+                    }
+                    if (busy) Text("正在准备辅导…", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
             else -> {
                 if (stem.isNotBlank()) {
                     Card2 {

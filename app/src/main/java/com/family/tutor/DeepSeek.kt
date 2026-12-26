@@ -13,7 +13,7 @@ class AiException(message: String) : Exception(message)
 
 data class ParsedProblem(
     val subject: String, val stem: String, val type: String, val d0: Int,
-    val nodeIds: List<String>, val answer: String
+    val nodeIds: List<String>, val answer: String, val confidence: Float = 0f
 )
 
 data class StepResult(val verdict: String, val stuck: String, val hint: String, val done: Boolean)
@@ -21,6 +21,12 @@ data class StepResult(val verdict: String, val stuck: String, val hint: String, 
 data class Diagnosis(val verdict: String, val where: String, val summary: String, val cause: String)
 
 data class ParsedWord(val word: String, val phonetic: String, val pos: String, val meaning: String)
+
+/** Never guesses a first candidate when the model returns an unknown or cross-subject node. */
+object ProblemNodeResolver {
+    fun validIds(ids: List<String>, subject: String, candidates: List<KnowledgeNode>): List<String> =
+        ids.filter { id -> candidates.any { it.id == id && it.subject == subject } }.distinct().take(3)
+}
 
 /** DeepSeek 多模态 API（OpenAI 兼容）：图片只放在 user 消息；每次调用写 ai_upload_log。 */
 object Ai {
@@ -91,26 +97,29 @@ object Ai {
         runCatching { appJson.parseToJsonElement(s).jsonObject }.getOrElse { throw AiException("模型返回不是合法 JSON") }
 
     suspend fun parseProblem(imagePath: String, grade: String, candidates: List<KnowledgeNode>): ParsedProblem {
-        val candText = candidates.joinToString("\n") { "${it.id} :: ${it.name}（${it.module}）" }
+        val candText = candidates.joinToString("\n") { "${it.id} :: ${it.name}（${it.subject} / ${it.module}）" }
         val system = "你是初中学习辅导系统的识题模块。只输出 JSON，不要任何多余文字。"
         val user = """
             请识别这道题（图片可能包含手写草稿，草稿不算题干）。学生当前学段：$grade。
-            从下列候选知识点中选出 1~3 个最匹配的 node_ids（只能用候选里的 id）：
+            从下列候选知识点中选出 1~3 个最匹配的 node_ids（只能用候选里的 id，并且学科必须与 subject 一致）。
             $candText
             输出 JSON，字段：
-            {"subject":"math 或 english","stem":"清洗后的题干","type":"选择/填空/解答/计算/证明/应用","difficulty":1到5的整数,"node_ids":["候选id"],"answer":"简短答案或空串"}
+            {"subject":"math 或 english","stem":"清洗后的题干","type":"选择/填空/解答/计算/证明/应用","difficulty":1到5的整数,"node_ids":["候选id"],"answer":"简短答案或空串","confidence":0到1之间的识别把握度}
         """.trimIndent()
         val raw = chatJson("parse_problem", system, user, listOf(Files.base64Jpeg(imagePath)), 0.1)
         val o = parseObj(raw)
         val ids = (o["node_ids"] as? JsonArray)?.mapNotNull { runCatching { it.jsonPrimitive.content }.getOrNull() } ?: emptyList()
-        val valid = ids.filter { id -> candidates.any { it.id == id } }.ifEmpty { candidates.firstOrNull()?.let { listOf(it.id) } ?: emptyList() }
+        val subjectRaw = o["subject"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty()
+        val subject = if (subjectRaw == "math" || subjectRaw == "english") subjectRaw else "unknown"
+        val valid = ProblemNodeResolver.validIds(ids, subject, candidates)
         return ParsedProblem(
-            subject = o["subject"]?.jsonPrimitive?.contentOrNull ?: "math",
+            subject = subject,
             stem = o["stem"]?.jsonPrimitive?.contentOrNull ?: "",
             type = o["type"]?.jsonPrimitive?.contentOrNull ?: "",
             d0 = ((o["difficulty"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()) ?: 3).coerceIn(1, 5),
             nodeIds = valid,
-            answer = o["answer"]?.jsonPrimitive?.contentOrNull ?: ""
+            answer = o["answer"]?.jsonPrimitive?.contentOrNull ?: "",
+            confidence = (o["confidence"]?.jsonPrimitive?.floatOrNull ?: 0f).coerceIn(0f, 1f)
         )
     }
 

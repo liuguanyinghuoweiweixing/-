@@ -62,6 +62,9 @@ interface TutorDao {
     @Query("SELECT * FROM evidence_log ORDER BY ts DESC LIMIT :limit")
     suspend fun recentEvidence(limit: Int): List<Evidence>
 
+    @Query("SELECT * FROM evidence_log WHERE (:beforeId IS NULL OR id < :beforeId) ORDER BY id DESC LIMIT :limit")
+    suspend fun evidencePage(beforeId: Long?, limit: Int): List<Evidence>
+
     @Query("SELECT * FROM evidence_log WHERE ts >= :ts ORDER BY ts ASC")
     suspend fun evidenceSince(ts: Long): List<Evidence>
 
@@ -137,4 +140,13 @@ interface TutorDao {
 
     @Query("SELECT * FROM review_pack WHERE nodeId = :nid AND weekKey = :wk ORDER BY id DESC LIMIT 1")
     suspend fun pack(nid: String, wk: String): ReviewPack?
+
+    @Query("SELECT * FROM review_pack WHERE weekKey = :wk ORDER BY id DESC LIMIT 1")
+    suspend fun weeklyPack(wk: String): ReviewPack?
+
+    @Query("UPDATE review_pack SET consumedAt = :ts WHERE weekKey = :wk AND consumedAt IS NULL")
+    suspend fun consumeWeeklyPack(wk: String, ts: Long)
+
+    @Query("UPDATE review_pack SET questionIds = :ids WHERE weekKey = :wk AND consumedAt IS NULL")
+    suspend fun updateWeeklyQuestions(wk: String, ids: String)
 }
