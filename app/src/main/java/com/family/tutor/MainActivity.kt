@@ -4,6 +4,9 @@ import android.os.Bundle
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.net.Uri
+import android.content.Intent
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -17,9 +20,12 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
-    private val imagePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    private var pendingCameraUri: Uri? = null
+    private val imageChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val uri = if (result.resultCode == RESULT_OK) result.data?.data ?: pendingCameraUri else null
         fileCallback?.onReceiveValue(uri?.let { arrayOf(it) })
         fileCallback = null
+        pendingCameraUri = null
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -45,7 +51,24 @@ class MainActivity : ComponentActivity() {
                     ): Boolean {
                         fileCallback?.onReceiveValue(null)
                         fileCallback = callback
-                        imagePicker.launch("image/*")
+                        val gallery = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "image/*"
+                        }
+                        val cameraFile = Files.newPhotoFile(this@MainActivity)
+                        pendingCameraUri = FileProvider.getUriForFile(
+                            this@MainActivity,
+                            "${packageName}.fileprovider",
+                            cameraFile
+                        )
+                        val camera = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                            putExtra(MediaStore.EXTRA_OUTPUT, pendingCameraUri)
+                            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val chooser = Intent.createChooser(gallery, "选择题目照片").apply {
+                            putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera))
+                        }
+                        imageChooser.launch(chooser)
                         return true
                     }
                 }

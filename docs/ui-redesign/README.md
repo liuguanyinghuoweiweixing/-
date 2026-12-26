@@ -92,7 +92,7 @@ index.html#page=guide&state=hint&accent=plum&mode=dark&orient=portrait
 - 运行 `node verify-prototype.mjs`：**20/20 组通过**，覆盖 9 页渲染与 landmark、日期/家长入口、7 套浅色主题与夜间主题、竖屏切换、侧边导航/返回/控制台、听写入口、已做题诊断、学段确认及键盘单选、控件点击高度与对话框焦点圈定、API Key 设置、拍题四轮提示/拆步/解析/自评、错题筛选和抽屉焦点、复习、词库导入、三种听写模式、家长 PIN 和报表操作。
 - 浏览器未捕获到异常或 `console.error`；另运行 `node --check app.js`，语法检查通过。
 - Android 本地单元测试：**21/21 通过**。Windows 下从中文路径直接运行时，JUnit 曾报测试类找不到；改用临时 ASCII 盘符映射指向同一项目运行后通过。
-- WebView 版 Debug APK 已在项目内构建：`app/build/outputs/apk/debug/app-debug.apk`，包名 `com.family.tutor`，版本 `0.3.0`（versionCode 3），minSdk 26、targetSdk 35，大小 11,994,869 字节。APK 内含 `assets/ui-redesign/` 五个原型资源，`apksigner` 验证通过（Android debug 证书、APK v2 签名）；SHA-256：`ED959DCEBE60FFA80B1074562CC70958AD197891F26DC4210C6B663E6921B1C3`。
+- WebView 版 Debug APK 已在项目内构建：`app/build/outputs/apk/debug/app-debug.apk`，包名 `com.family.tutor`，版本 `0.3.0`（versionCode 3），minSdk 26、targetSdk 35，大小 11,995,481 字节。APK 内含 `assets/ui-redesign/` 五个原型资源，`apksigner` 验证通过（Android debug 证书、APK v2 签名）；SHA-256：`662FE13F3EA1AA6222D4A74F7BF0DF766D086BDF10BA4B1DBB6C11DC25FEB0FD`。
 - 当前机器没有在线 ADB 设备。已有 AVD 使用 Android 29 x86 镜像，但 Android Emulator hypervisor driver 未安装，因此无法启动模拟器做安装后冒烟测试；APK 已完成构建和签名验证。
 
 ## 8. 已知限制
