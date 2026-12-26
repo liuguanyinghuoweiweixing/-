@@ -6,15 +6,6 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val prototypeAssets = layout.buildDirectory.dir("generated/prototypeAssets")
-val syncPrototypeAssets = tasks.register<Sync>("syncPrototypeAssets") {
-    from("../docs/ui-redesign") {
-        include("index.html", "app.css", "tokens.css", "app.js", "native-adapter.js")
-        into("ui-redesign")
-    }
-    into(prototypeAssets)
-}
-
 android {
     namespace = "com.family.tutor"
     compileSdk = 35
@@ -24,8 +15,8 @@ android {
         applicationId = "com.family.tutor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
 
     buildTypes {
@@ -48,17 +39,11 @@ android {
         buildConfig = true
     }
 
-    sourceSets.getByName("main").assets.srcDir(prototypeAssets)
-
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
-}
-
-tasks.named("preBuild").configure {
-    dependsOn(syncPrototypeAssets)
 }
 
 dependencies {
