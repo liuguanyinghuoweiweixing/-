@@ -1,6 +1,6 @@
 # 学习辅导 · UI 重设计交付说明
 
-> 2026-12-26 · 对应 APK v0.2（M1–M3）· 依据《UI 设计说明》《需求文档 V1.1》《开发文档 V1.1》
+> 2026-12-26 · 对应 APK v0.3（M1–M3，WebView 原型版）· 依据《UI 设计说明》《需求文档 V1.1》《开发文档 V1.1》
 
 ## 1. 交付物
 
@@ -13,8 +13,15 @@
 | `DesignTokens.kt` | **自动生成**的 Compose 常量（342 个颜色 + 圆角 / 间距 / 字号），可直接放进 `com.family.tutor.ui.theme` |
 | `gen-tokens.js` | 生成器。改完 `tokens.css` 后运行 `node gen-tokens.js` 重新生成，缺 token 会直接报错 |
 | `verify-prototype.mjs` | 无第三方依赖的交互回归脚本；使用 Node.js 22+ 和本机 Microsoft Edge |
+| `native-adapter.js` | APK 专用适配层：把页面动作映射到 Kotlin 桥接，不改变浏览器原型的 mock 模式 |
 
-## 2. 怎么用
+## 2.1 APK 运行方式
+
+APK 使用 Android WebView 加载 `assets/ui-redesign/` 中的同一套 `index.html`、CSS 和 JS。网页只调用白名单动作；数据库、API Key、PIN、AI 请求、复习排期、TTS 和学习证据仍由 Kotlin/Room 处理。浏览器中没有 `TutorNative` 时，原型继续使用本地示例数据，因此不会影响现有 Edge 回归。
+
+网页与 Android 的桥接动作包括：设置读写、首页快照、题目创建与作答保存、DeepSeek 识题/提示/解析/诊断、周场复习、词库导入与听写记录、家长 PIN/报告/点评，以及本地图片保存和英文 TTS。图片通过一次性本地文件路径交接，网页不会得到 API Key 或数据库对象。
+
+## 3. 怎么用
 
 双击 `index.html`。顶部控制台（不属于 App 界面）可以切：
 
@@ -38,7 +45,7 @@ index.html#page=guide&state=hint&accent=plum&mode=dark&orient=portrait
 
 运行自动化回归：在此目录执行 `node verify-prototype.mjs`。脚本起一个仅绑定 `127.0.0.1` 的临时静态服务器，并用本机 Edge 无头模式操作原型；不会访问外网，也不需要安装 npm 依赖。
 
-## 3. 设计决策
+## 4. 设计决策
 
 | 分支 | 结论 |
 |---|---|
@@ -64,7 +71,7 @@ index.html#page=guide&state=hint&accent=plum&mode=dark&orient=portrait
 | 自评 | 三张大卡片（懂了 / 半懂 / 不会），选中有主色填充 |
 | 家长报表 | 掌握度带进度条的列表 + 卡点分布横向条形 + 证据流水可折叠表格 + 公式说明 7 条折叠面板 |
 
-## 4. 与文档的偏离（已确认）
+## 5. 与文档的偏离（已确认）
 
 **家长模式入口只在设置页内**，不出现在首页与侧边栏。本次按需求文档和开发文档的共同约束执行。
 
@@ -72,28 +79,29 @@ index.html#page=guide&state=hint&accent=plum&mode=dark&orient=portrait
 - 冲突：UI 设计说明 4.1 把「家长模式」列为首页必须保留的元素，实机截图里首页也有这个按钮。
 - 最终决议：只保留设置页入口；需求文档与开发文档对此一致，优先遵循这两份功能约束。
 
-## 5. 红线核对
+## 6. 红线核对
 
 - 孩子端七页（首页 / 拍题 / 解题引导 / 错题集 / 本周复习 / 英语听写 / 听写中）**不含**掌握度数字、百分比、档位、α、排名——已用脚本逐页断言。
 - 家长模式在 PIN 通过前不渲染任何报告内容——已断言。
 - 所有按钮文案均可在 UI 说明第 4 节找到出处，未自造功能。
 
-## 6. 验证结果
+## 7. 验证结果
 
 验证日期：2026-12-26。原型回归在隔离的无头 Edge 实例中运行，静态服务器只监听本机回环地址。
 
 - 运行 `node verify-prototype.mjs`：**20/20 组通过**，覆盖 9 页渲染与 landmark、日期/家长入口、7 套浅色主题与夜间主题、竖屏切换、侧边导航/返回/控制台、听写入口、已做题诊断、学段确认及键盘单选、控件点击高度与对话框焦点圈定、API Key 设置、拍题四轮提示/拆步/解析/自评、错题筛选和抽屉焦点、复习、词库导入、三种听写模式、家长 PIN 和报表操作。
 - 浏览器未捕获到异常或 `console.error`；另运行 `node --check app.js`，语法检查通过。
-- Android 本地单元测试：**22/22 通过**。Windows 下从中文路径直接运行时，JUnit 曾报测试类找不到；改用临时 ASCII 盘符映射指向同一项目运行后通过。
-- Debug APK 已在项目内构建：`app/build/outputs/apk/debug/app-debug.apk`，包名 `com.family.tutor`，版本 `0.2.0`（versionCode 2），minSdk 26、targetSdk 35，大小 11,505,037 字节。`apksigner` 验证通过（Android debug 证书、APK v2 签名）；SHA-256：`30252F23C15D04A9C252007FF6B459CE70DA0A8F6A027083AD69582A736109E3`。
+- Android 本地单元测试：**21/21 通过**。Windows 下从中文路径直接运行时，JUnit 曾报测试类找不到；改用临时 ASCII 盘符映射指向同一项目运行后通过。
+- WebView 版 Debug APK 已在项目内构建：`app/build/outputs/apk/debug/app-debug.apk`，包名 `com.family.tutor`，版本 `0.3.0`（versionCode 3），minSdk 26、targetSdk 35，大小 11,994,869 字节。APK 内含 `assets/ui-redesign/` 五个原型资源，`apksigner` 验证通过（Android debug 证书、APK v2 签名）；SHA-256：`ED959DCEBE60FFA80B1074562CC70958AD197891F26DC4210C6B663E6921B1C3`。
 - 当前机器没有在线 ADB 设备。已有 AVD 使用 Android 29 x86 镜像，但 Android Emulator hypervisor driver 未安装，因此无法启动模拟器做安装后冒烟测试；APK 已完成构建和签名验证。
 
-## 7. 已知限制
+## 8. 已知限制
 
 - 原型用 `transform: scale` 缩放到窗口大小，**不是**真实 dp 渲染；字号与触控目标按 1 dp = 1 px 设计，落到 Compose 时直接用 `DesignTokens.kt` 的数值。
-- 相机/相册选择、AI 识别/点评、TTS 播放和语音指令在 HTML 原型里是交互演示，不会调用设备硬件或外部 AI 服务。
-- PIN 仅保存在当前原型页面会话的内存中，刷新后丢失；它只用于演示门禁交互，不是 Android 端的安全存储实现。
+- 浏览器原型中的相机/相册选择、AI 识别/点评、TTS 播放和语音指令仍是 mock；APK 通过 `native-adapter.js` 和 `WebBridge.kt` 调用 Android 的真实能力。
+- APK 的 PIN 和 API Key 使用现有 Kotlin 安全实现；浏览器原型的 PIN 仍只保存在当前页面会话内存中。
 - 自动化验证检查 DOM 语义、键盘行为、焦点和状态变化；没有接入真人读屏器做听感验证。
 - 家长模式的「月报」目前与周报内容相同（与现状一致），未做趋势折线与抽查覆盖版块。
 - 规划中的页面（初始建档、方法解锁、AI 上传知情同意、备份恢复、考试模式、纸上听写）未包含。
 - 竖屏是同一套组件的重排，不是独立设计；侧边栏在竖屏收窄为 72 dp。
+- APK 的 HTML 页面已经接入本地数据、AI、相机/相册文件选择、TTS、复习、词库和家长报告；仍需真实设备补做一次 WebView 安装后的端到端触控冒烟，当前主机没有可用的 ADB 模拟器。
