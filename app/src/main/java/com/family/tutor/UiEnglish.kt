@@ -19,175 +19,37 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.launch
+import androidx.room.withTransaction
 import java.io.File
 
 @Composable
-fun VocabScreen(nav: Nav) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var batches by remember { mutableStateOf(listOf<WordBatch>()) }
-    var words by remember { mutableStateOf(listOf<VocabWord>()) }
-    var dims by remember { mutableStateOf(mapOf<String, WordDimState>()) }
-    var msg by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var parsed by remember { mutableStateOf<List<ParsedWord>?>(null) }
-    var manual by remember { mutableStateOf("") }
-    var pendingFile by remember { mutableStateOf<File?>(null) }
-    var mode by remember { mutableStateOf(WordRules.DIM_SPELL) }
-
-    suspend fun refresh() {
-        batches = App.dao.batches()
-        words = App.dao.allWords()
-        dims = App.dao.allWordDims().associateBy { it.key }
-    }
-
-    LaunchedEffect(Unit) { refresh() }
-
-    suspend fun importWords(items: List<ParsedWord>, source: String, title: String) {
-        if (items.isEmpty()) { msg = "没有识别到单词"; return }
-        val now = System.currentTimeMillis()
-        val bid = App.dao.insertBatch(WordBatch(title = title, source = source, createdAt = now))
-        var added = 0; var skipped = 0
-        for (p in items) {
-            val norm = WordRules.norm(p.word)
-            if (norm.isBlank()) continue
-            val exist = App.dao.wordByNorm(norm)
-            if (exist != null) { skipped++; continue }
-            App.dao.insertWord(
-                VocabWord(
-                    word = p.word.trim(), wordNorm = norm, phonetic = p.phonetic, pos = p.pos,
-                    meanings = idsJson(listOf(p.meaning.ifBlank { "（无释义）" })),
-                    firstBatchId = bid, createdAt = now
-                )
-            )
-            added++
-        }
-        msg = "导入完成：新增 $added 个词，重复跳过 $skipped 个（汇入已有词条，不重置历史）"
-        parsed = null
-        refresh()
-    }
-
-    val takeList = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok) {
-            val p = pendingFile?.absolutePath ?: return@rememberLauncherForActivityResult
-            scope.launch {
-                busy = true; msg = ""
-                try {
-                    val g = Prefs.grade().ifBlank { "八下" }
-                    parsed = Ai.parseWordList(p, g)
-                    msg = "识别到 ${parsed?.size ?: 0} 个词，请核对后确认导入"
-                } catch (e: Exception) { msg = e.message ?: "识别失败" } finally { busy = false }
-            }
-        }
-    }
-    val pickList = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
-            val p = Files.copyUri(ctx, uri)
-            scope.launch {
-                busy = true; msg = ""
-                try {
-                    val g = Prefs.grade().ifBlank { "八下" }
-                    parsed = Ai.parseWordList(p, g)
-                    msg = "识别到 ${parsed?.size ?: 0} 个词，请核对后确认导入"
-                } catch (e: Exception) { msg = e.message ?: "识别失败" } finally { busy = false }
-            }
-        }
-    }
-
-    Page("英语听写", nav) {
+fun VocabScreen(nav:Nav) {
+    var mode by remember { mutableStateOf(Session.dictMode) }
+    var batches by remember { mutableStateOf(emptyList<WordBatch>()) }
+    var batch by remember { mutableStateOf<Long?>(null) }
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { batches=App.dao.batches() }
+    Page("辅助练习",nav) {
         Card2 {
-            Text("开始听写", fontWeight = FontWeight.Bold, color = CPrimary)
-            val now = System.currentTimeMillis()
-            val dueCount = words.count { w ->
-                val st = dims["${w.id}|$mode"]
-                st == null || (st.dueDate ?: 0L) <= now
+            Text("选一种练习",color=CPrimary,fontWeight=FontWeight.Bold)
+            for ((m,label) in listOf(WordRules.DIM_SPELL to "听音拼写",WordRules.DIM_MEANING to "看词认义",WordRules.DIM_LISTEN to "听音选词")) {
+                Btn(label,primary=mode==m) { mode=m }
             }
-            Text("当前模式有 $dueCount 个到期词；不足 10 个时按最近到期时间补齐。", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 3.dp))
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val modes = listOf(WordRules.DIM_SPELL to "拼写", WordRules.DIM_MEANING to "认义", WordRules.DIM_LISTEN to "听辨")
-                for ((m, label) in modes) {
-                    if (mode == m) Button(onClick = { mode = m }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) { Text(label, fontSize = 13.sp) }
-                    else OutlinedButton(onClick = { mode = m }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) { Text(label, fontSize = 13.sp) }
+            Box {
+                TextButton(onClick={expanded=true}) { Text("词组："+(batches.find { it.id==batch }?.title ?: "全部单词")+" ▾") }
+                DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
+                    DropdownMenuItem(text={Text("全部单词")},onClick={batch=null;expanded=false})
+                    batches.forEach { b-> DropdownMenuItem(text={Text(b.title)},onClick={batch=b.id;expanded=false}) }
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { Session.batchId = null; Session.dictMode = mode; Session.dictOrder = "list"; nav.push("dictation") }, modifier = Modifier.weight(1f), enabled = words.isNotEmpty()) { Text("按顺序练", fontSize = 14.sp) }
-                OutlinedButton(onClick = { Session.batchId = null; Session.dictMode = mode; Session.dictOrder = "random"; nav.push("dictation") }, modifier = Modifier.weight(1f), enabled = words.isNotEmpty()) { Text("随机练", fontSize = 14.sp) }
-            }
-            if (words.isEmpty()) Text("词库为空，先导入单词表或粘贴几个词。", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
-        }
-        Spacer(Modifier.height(8.dp))
-        Card2 {
-            Text("拍照导入单词表（人教版式词表）", fontWeight = FontWeight.Bold, color = CPrimary)
-            Text("拍下课本后的单词表，AI 识别成词库（需联网）。识别后先确认再导入；重复的词会并入已有词条，不重置历史。", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    val f = Files.newPhotoFile(ctx); pendingFile = f
-                    takeList.launch(FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", f))
-                }, modifier = Modifier.weight(1f), enabled = !busy) { Text("拍照识别") }
-                OutlinedButton(onClick = { pickList.launch("image/*") }, modifier = Modifier.weight(1f), enabled = !busy) { Text("从相册选") }
-            }
-            if (busy) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                Text(" 正在识别…", fontSize = 13.sp, color = CMuted)
-            }
-        }
-        parsed?.let { list ->
-            Spacer(Modifier.height(8.dp))
-            Card2 {
-                Text("识别结果（请核对；误识别的词可稍后手动改正，或取消重拍）", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 14.sp)
-                Text("共 ${list.size} 个词", fontSize = 12.sp, color = CMuted)
-                for (w in list.take(12)) Text("· ${w.word} ${w.pos} ${w.meaning}", fontSize = 13.sp, color = CInk)
-                if (list.size > 12) Text("… 其余 ${list.size - 12} 个略", fontSize = 12.sp, color = CMuted)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { scope.launch { importWords(list, "photo", "照片导入 ${fmtTime(System.currentTimeMillis())}") } }, modifier = Modifier.weight(1f)) { Text("确认导入") }
-                    OutlinedButton(onClick = { parsed = null; msg = "" }, modifier = Modifier.weight(1f)) { Text("取消") }
+            if (batches.isEmpty()) Btn("先去我的词库") { nav.push("shelf") }
+            else for ((order,label) in listOf("list" to "按顺序练习","random" to "随机练习")) {
+                Btn(label,primary=order=="list") {
+                    Session.batchId=batch;Session.dictMode=mode;Session.dictOrder=order;nav.push("dictation")
                 }
             }
+            Text("练习单独记录，不影响纸笔错词复习。",color=CMuted)
         }
-        Spacer(Modifier.height(8.dp))
-        Card2 {
-            Text("手动粘贴导入（断网 / 无 Key 也能用）", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 14.sp)
-            OutlinedTextField(
-                value = manual, onValueChange = { manual = it },
-                label = { Text("每行一个词：word 中文释义（可带音标/词性）") },
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp), minLines = 3
-            )
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(onClick = {
-                val items = manual.lines().mapNotNull { line ->
-                    val t = line.trim()
-                    if (t.isBlank()) return@mapNotNull null
-                    val firstWs = t.indexOfFirst { it.isWhitespace() || it == ',' || it == '\t' }
-                    if (firstWs <= 0) ParsedWord(t, "", "", "") else ParsedWord(t.substring(0, firstWs).trim(), "", "", t.substring(firstWs + 1).trim().trimStart(',', ' '))
-                }
-                if (items.isEmpty()) msg = "请先粘贴内容" else scope.launch { importWords(items, "manual", "手动导入 ${fmtTime(System.currentTimeMillis())}") }
-            }, modifier = Modifier.fillMaxWidth()) { Text("解析并导入") }
-        }
-        if (msg.isNotBlank()) Text(msg, fontSize = 13.sp, color = CInk, modifier = Modifier.padding(top = 6.dp))
-        Spacer(Modifier.height(10.dp))
-        Card2 {
-            Text("词库（${words.size} 词，${batches.size} 个批次）", fontWeight = FontWeight.Bold, color = CPrimary)
-            val now = System.currentTimeMillis()
-            val dueCount = words.count { w ->
-                listOf(WordRules.DIM_MEANING, WordRules.DIM_LISTEN, WordRules.DIM_SPELL).any { d ->
-                    val st = dims["${w.id}|$d"]
-                    st == null || (st.dueDate ?: 0L) <= now
-                }
-            }
-            Text("当前可练 $dueCount 个词。按词计，不按「单元」：每次拍照是一个「本次」批次。", fontSize = 12.sp, color = CMuted)
-            val preview = words.take(8)
-            for (w in preview) {
-                val meanings = parseIds(w.meanings).firstOrNull() ?: ""
-                Text("· ${w.word}  $meanings", fontSize = 13.sp, color = CInk, modifier = Modifier.padding(top = 2.dp))
-            }
-            if (words.size > preview.size) Text("… 共 ${words.size} 词", fontSize = 12.sp, color = CMuted)
-        }
-        Spacer(Modifier.height(10.dp))
     }
 }
 
@@ -199,6 +61,8 @@ fun DictationScreen(nav: Nav) {
     var words by remember { mutableStateOf(listOf<VocabWord>()) }
     var idx by remember { mutableStateOf(0) }
     val mode = Session.dictMode
+    val session = remember { java.util.UUID.randomUUID().toString() }
+    var saving by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var options by remember { mutableStateOf(listOf<String>()) }
     var correctIdx by remember { mutableStateOf(-1) }
@@ -207,7 +71,7 @@ fun DictationScreen(nav: Nav) {
     var replays by remember { mutableStateOf(0) }
     var correctCount by remember { mutableStateOf(0) }
     var msg by remember { mutableStateOf("") }
-    var cmdHandler by remember { mutableStateOf<(String) -> Unit>({}) }
+
     var micGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
@@ -242,11 +106,17 @@ fun DictationScreen(nav: Nav) {
 
     suspend fun answer(correct: Boolean) {
         val w = words.getOrNull(idx) ?: return
+        if (saving || answered) return
+        saving = true
+        try {
         val dim = mode
         val key = "${w.id}|$dim"
         val old = App.dao.wordDim(w.id, dim) ?: WordDimState(key = key, wordId = w.id, dim = dim)
         val updated = WordRules.applyAnswer(old, correct, System.currentTimeMillis(), replays)
-        App.dao.upsertWordDim(updated)
+        App.db.withTransaction {
+            App.dao.upsertWordDim(updated)
+            App.dao.addResults(listOf(WordResult(ts=System.currentTimeMillis(),wordId=w.id,mode=mode,correct=correct,session=session,via="辅助练习")))
+        }
         answered = true; wasCorrect = correct
         if (correct) correctCount += 1
         val ansText = when (mode) {
@@ -254,7 +124,10 @@ fun DictationScreen(nav: Nav) {
             WordRules.DIM_LISTEN -> "正确单词：${w.word}"
             else -> "正确拼写：${w.word}"
         }
-        msg = if (correct) "✓ 正确！${if (replays > 0) "（用了 ${replays} 次重听，只记较弱证据）" else ""}" else "✗ 不对。$ansText —— 先看正确写法并跟读，再记住它，下次还会遇到。"
+        val skill = Skill.entries.first { it.mode == mode }
+        msg = if (correct) "这次答对了！你认出了 ${w.word}。" else "$ansText。下一步：${skill.child}"
+        } catch (e: Exception) { voiceStatus = "未保存，请重试。" }
+        finally { saving = false }
     }
 
     fun speakWord(rate: Float = 1f) {
@@ -271,6 +144,8 @@ fun DictationScreen(nav: Nav) {
     }
 
     fun goNext() {
+        if(!answered || phase!="running") return
+        answered=false
         if (idx + 1 < words.size) {
             idx += 1
             scope.launch { prepare() }
@@ -288,7 +163,14 @@ fun DictationScreen(nav: Nav) {
     LaunchedEffect(Unit) {
         App.init(ctx)
         var list = App.dao.allWords()
-        Session.batchId?.let { bid -> list = list.filter { it.firstBatchId == bid } }
+        Session.batchId?.let { bid ->
+            val ids=App.dao.groups().filter { it.batchId==bid }.map { it.wordId }.toSet()
+            list = list.filter { it.id in ids }
+        }
+        if (mode == WordRules.DIM_MEANING) list = list.filter { parseIds(it.meanings).firstOrNull().orEmpty() !in listOf("", "（无释义）") }
+        if (mode != WordRules.DIM_SPELL && list.distinctBy { if(mode==WordRules.DIM_MEANING) parseIds(it.meanings).firstOrNull() else it.wordNorm }.size < 2) {
+            phase = "empty"; return@LaunchedEffect
+        }
         val selected = WordRules.selectWords(list, App.dao.allWordDims(), mode, System.currentTimeMillis())
         words = if (Session.dictOrder == "random") selected.shuffled() else selected
         if (words.isEmpty()) { phase = "empty" } else { phase = "running"; prepare() }
@@ -307,7 +189,7 @@ fun DictationScreen(nav: Nav) {
     }
 
     // 语音指令回调（每次重组更新处理函数）
-    cmdHandler = { cmd ->
+    val cmdHandler by rememberUpdatedState<(String) -> Unit> { cmd ->
         if (phase == "running") {
             when (cmd) {
                 "replay", "slow" -> if (!answered) {
@@ -322,6 +204,7 @@ fun DictationScreen(nav: Nav) {
         }
     }
 
+    DisposableEffect(Unit){ onDispose { Tts.stop() } }
     DisposableEffect(micGranted, phase, mode) {
         if (!micGranted || phase != "running" || mode == WordRules.DIM_MEANING) {
             voiceListener = null
@@ -350,13 +233,13 @@ fun DictationScreen(nav: Nav) {
         when (phase) {
             "loading" -> CircularProgressIndicator(Modifier.size(26.dp))
             "empty" -> Card2 {
-                Text("词库为空。先回到听写页导入单词表或粘贴单词。", fontSize = 14.sp, color = CInk)
+                Text("请先导入词表。选择题需要至少两个不同的有效选项。", fontSize = 14.sp, color = CInk)
                 Spacer(Modifier.height(8.dp))
                 Btn("返回", primary = false) { nav.pop() }
             }
             "finished" -> Card2 {
                 Text("本次听写完成", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 17.sp)
-                Text("共 ${words.size} 个词 · 答对 $correctCount 个 · 答错的词已进入回炉流程", fontSize = 14.sp, color = CInk, modifier = Modifier.padding(top = 6.dp))
+                Text("共 ${words.size} 个词 · 答对 $correctCount 个 · ${if(correctCount==words.size) "这轮全部做对了！" else Skill.entries.first { it.mode==mode }.child}", fontSize = 14.sp, color = CInk, modifier = Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(10.dp))
                 Btn("返回词库") { nav.pop() }
                 Spacer(Modifier.height(6.dp))

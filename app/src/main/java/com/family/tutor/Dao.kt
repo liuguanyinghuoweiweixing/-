@@ -115,6 +115,36 @@ interface TutorDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertWordDim(s: WordDimState)
 
+    @Insert
+    suspend fun addResults(rows: List<WordResult>)
+
+    @Query("SELECT * FROM word_result ORDER BY ts, id")
+    suspend fun wordResults(): List<WordResult>
+
+    @Insert
+    suspend fun insertPaper(row: PaperRun): Long
+
+    @Query("SELECT * FROM paper_run ORDER BY started DESC, id DESC")
+    suspend fun papers(): List<PaperRun>
+
+    @Query("SELECT * FROM paper_run WHERE id = :id")
+    suspend fun paper(id: Long): PaperRun?
+
+    @Update
+    suspend fun updatePaper(run: PaperRun)
+
+    @Query("UPDATE paper_run SET status='void' WHERE id=:id OR replacementFor=:id")
+    suspend fun voidPaper(id: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun joinWords(rows: List<WordGroup>)
+
+    @Query("SELECT * FROM word_group")
+    suspend fun groups(): List<WordGroup>
+
+    @Update
+    suspend fun updateWord(word: VocabWord)
+
     // ---- settings / logs / reports ----
     @Query("SELECT value FROM settings WHERE `key` = :k")
     suspend fun setting(k: String): String?

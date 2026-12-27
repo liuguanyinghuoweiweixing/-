@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -108,6 +110,7 @@ fun ReviewScreen(nav: Nav) {
     }
 
     suspend fun record(success: Boolean) {
+        if (busy || phase!="running") return
         val q = current ?: return
         val node = parseIds(q.nodeIds).firstOrNull() ?: return
         busy = true
@@ -120,14 +123,11 @@ fun ReviewScreen(nav: Nav) {
             )
             doneCount += 1
             if (success) correctCount += 1
-            feedback = if (success) "✓ 这一题记下了：独立做对（复习）" else "✗ 这题进入回炉，复习间隔会缩短"
-            if (idx + 1 < qids.size) {
-                idx += 1
-                loadCurrent()
-            } else {
-                Repo.consumeWeekly(weeklyKey)
-                phase = "finished"
-            }
+            val topic = App.dao.node(node)?.name ?: "这道题"
+            feedback = if (success) "你独立完成了「$topic」！试着讲一下关键步骤。"
+                else "「$topic」还差一步。先对照题目检查条件，再自己做一次。"
+            if (idx == qids.lastIndex) Repo.consumeWeekly(weeklyKey)
+            phase = "feedback"
         } catch (e: Exception) {
             err = e.message ?: "保存失败"
         } finally { busy = false }
@@ -142,7 +142,7 @@ fun ReviewScreen(nav: Nav) {
         }
     }
 
-    Page("本周复习（周场）", nav) {
+    Page("本周复习", nav) {
         when (phase) {
             "loading" -> CircularProgressIndicator(Modifier.size(26.dp))
             "empty" -> Card2 {
@@ -150,12 +150,23 @@ fun ReviewScreen(nav: Nav) {
                 Spacer(Modifier.height(8.dp))
                 Btn("返回", primary = false) { nav.pop() }
             }
+            "feedback" -> Card2 {
+                Text(feedback, color=CPrimary,fontWeight=FontWeight.Bold)
+                current?.answerText?.takeIf { it.isNotBlank() }?.let { Text("参考答案：$it") }
+                Btn(if (idx == qids.lastIndex) "本轮收获" else "下一题",enabled=!busy) {
+                    if (idx == qids.lastIndex) phase="finished" else scope.launch {
+                        busy=true
+                        try { idx++; loadCurrent(); feedback=""; phase="running" } finally { busy=false }
+                    }
+                }
+            }
             "finished" -> Card2 {
                 Text("这场复习完成了", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 17.sp)
-                Text("共 ${doneCount} 题 · 独立做对 ${correctCount} 题 · 其余已回炉并缩短间隔", fontSize = 14.sp, color = CInk, modifier = Modifier.padding(top = 6.dp))
-                Text("（不显示分数；详细数据在家长模式的周报里）", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
+                Text("共 ${doneCount} 题 · 独立做对 ${correctCount} 题", fontSize = 14.sp, color = CInk, modifier = Modifier.padding(top = 6.dp))
+                Text("下一步：去我的成长，看看这周的变化。", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
                 Spacer(Modifier.height(10.dp))
-                Btn("返回首页") { nav.home() }
+                Btn("查看成长") { nav.push("growth") }
+                Btn("返回首页", false) { nav.home() }
             }
             else -> {
                 val q = current
@@ -217,11 +228,17 @@ fun ParentScreen(nav: Nav) {
     var failures by remember { mutableIntStateOf(0) }
     var lockedUntil by remember { mutableLongStateOf(0L) }
     var verifying by remember { mutableStateOf(false) }
-    var days by remember { mutableStateOf(7) }
+    var ready by remember { mutableStateOf(false) }
+    var cycle by remember { mutableStateOf(Cycle.WEEK) }
+    var back by remember { mutableIntStateOf(0) }
+    var details by remember { mutableStateOf(false) }
+    var summary by remember { mutableStateOf<GrowthReport?>(null) }
+    var unread by remember { mutableStateOf(emptyList<Cycle>()) }
+    val days = if (cycle == Cycle.WEEK) 7 else 30
     var data by remember { mutableStateOf<ReportData?>(null) }
     var evList by remember { mutableStateOf(listOf<Evidence>()) }
-    var evidenceHasMore by remember { mutableStateOf(false) }
-    var loadingMoreEvidence by remember { mutableStateOf(false) }
+    var shown by remember { mutableIntStateOf(25) }
+
     var nodeNames by remember { mutableStateOf(mapOf<String, String>()) }
     var comment by remember { mutableStateOf("") }
     var loadingReport by remember { mutableStateOf(false) }
@@ -230,6 +247,7 @@ fun ParentScreen(nav: Nav) {
         pinHash = Prefs.parentPinHash()
         failures = App.dao.setting("parent_pin_failures")?.toIntOrNull() ?: 0
         lockedUntil = App.dao.setting("parent_pin_locked_until")?.toLongOrNull() ?: 0L
+        ready=true
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -261,7 +279,7 @@ fun ParentScreen(nav: Nav) {
                 failures = 0; lockedUntil = 0L
                 Prefs.set("parent_pin_failures", "0")
                 Prefs.set("parent_pin_locked_until", "0")
-                unlocked = true; err = ""; pin1 = ""
+                unlocked = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED); err = ""; pin1 = ""
             } else {
                 failures += 1
                 if (failures >= 5) {
@@ -278,18 +296,33 @@ fun ParentScreen(nav: Nav) {
         } finally { verifying = false }
     }
 
-    LaunchedEffect(unlocked, days) {
-        if (unlocked) {
-            loadingReport = true
-            data = Repo.weeklyReportData(days)
-            evList = App.dao.evidencePage(null, 25)
-            evidenceHasMore = evList.size == 25
-            nodeNames = App.dao.nodes().associate { it.id to it.name }
-            loadingReport = false
-        }
+    LaunchedEffect(unlocked, cycle, back) {
+        if (!unlocked) { summary=null; comment=""; return@LaunchedEffect }
+        details=false; shown=25; loadingReport=true; comment=""; data=null
+        try {
+            val h=history()
+            val today=LocalDate.now()
+            val current=withContext(Dispatchers.Default) { h.report(cycle,today,back) }
+            summary=current
+            if (back==1) Prefs.set("read_$cycle",current.range.end.toString())
+            unread=Cycle.entries.filter { c ->
+                val last=h.report(c,today,1)
+                last.hasData && App.dao.setting("read_$c") != last.range.end.toString()
+            }
+            val zone=ZoneId.systemDefault()
+            val since=current.range.start.atStartOfDay(zone).toInstant().toEpochMilli()
+            val until=current.range.end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()-1
+            val nodes=App.dao.nodes().associateBy { it.id }
+            data=withContext(Dispatchers.Default) {
+                ReportCalculator.calculate(days,until,nodes,h.evidence,since)
+            }
+            evList=h.evidence.filter { it.ts in since..until }.asReversed()
+            nodeNames=h.names
+        } finally { loadingReport=false }
     }
 
     Page("家长模式", nav) {
+        if (!ready) { CircularProgressIndicator(); return@Page }
         if (!unlocked) {
             Card2 {
                 Text("家长验证", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 16.sp)
@@ -306,7 +339,7 @@ fun ParentScreen(nav: Nav) {
                                 try {
                                     pinHash = withContext(Dispatchers.Default) { ParentPinHasher.hash(pin1) }
                                     Prefs.set("parent_pin", pinHash)
-                                    unlocked = true; err = ""; pin1 = ""; pin2 = ""
+                                    unlocked = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED); err = ""; pin1 = ""; pin2 = ""
                                 } catch (e: Exception) { err = e.message ?: "PIN 保存失败" }
                                 finally { verifying = false }
                             }
@@ -320,13 +353,22 @@ fun ParentScreen(nav: Nav) {
                 if (err.isNotBlank()) Text(err, color = CWarn, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
             }
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (days == 7) Button(onClick = { days = 7 }, modifier = Modifier.weight(1f)) { Text("周报（7 天）") }
-                else OutlinedButton(onClick = { days = 7 }, modifier = Modifier.weight(1f)) { Text("周报（7 天）") }
-                if (days == 30) Button(onClick = { days = 30 }, modifier = Modifier.weight(1f)) { Text("月报（30 天）") }
-                else OutlinedButton(onClick = { days = 30 }, modifier = Modifier.weight(1f)) { Text("月报（30 天）") }
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Cycle.entries.forEach { c ->
+                    Btn(c.title,primary=c==cycle,modifier=Modifier.weight(1f)) { cycle=c;back=0 }
+                }
             }
-            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                TextButton(onClick={back=1-back}) {
+                    Text(if(back==1) "回到本期" else if(cycle==Cycle.WEEK) "查看上周" else "查看上月")
+                }
+                TextButton(onClick={unlocked=false}) { Text("锁定") }
+            }
+            unread.forEach { c ->
+                Btn("有新${c.title} · 查看上一期",false) { cycle=c;back=1 }
+            }
+            ReportAlerts()
+            ParentPending()
             val d = data
             if (loadingReport || d == null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -334,11 +376,9 @@ fun ParentScreen(nav: Nav) {
                     Text("正在生成本地报告…", modifier = Modifier.padding(start = 8.dp), fontSize = 13.sp, color = CMuted)
                 }
             } else {
-                Card2 {
-                    Text(if (days == 7) "本周概览" else "本月概览", fontWeight = FontWeight.Bold, color = CPrimary)
-                    Text("本期作答 ${d.quizCount} 次 · 首次作答知识点 ${d.newNodes} 个 · 本期新毕业 ${d.graduated} 个", fontSize = 13.sp, color = CInk, modifier = Modifier.padding(top = 4.dp))
-                }
-                Spacer(Modifier.height(8.dp))
+                summary?.let { FamilyReport(it) }
+                Btn(if(details) "收起明细" else "查看知识点与答题明细",false) { details=!details }
+                if (!details) return@Page
                 Card2 {
                     Text("掌握度（0～100，仅供家长；档位：<40 薄弱 / 40–69 中等 / ≥70 熟练）", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 14.sp)
                     if (d.rows.isEmpty()) Text("暂无数据", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
@@ -377,34 +417,19 @@ fun ParentScreen(nav: Nav) {
                 Spacer(Modifier.height(8.dp))
                 Card2 {
                     Text("证据流水（每分怎么算的，按时间倒序）", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 14.sp)
-                    Text("格式：时间 · 知识点 · AI判定 / 自评 / 提示档 / 难度 / α / M 前→后", fontSize = 11.sp, color = CMuted)
+                    Text("格式：时间 · 知识点 · 作答结果 / 自评 / 提示档 / 难度 / α / M 前→后", fontSize = 11.sp, color = CMuted)
                     if (evList.isEmpty()) Text("暂无证据", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
-                    for (e in evList) {
+                    for (e in evList.take(shown)) {
                         val nm = nodeNames[e.nodeId] ?: e.nodeId
                         val kind = when (e.kind) { K_SEED_GAP -> "初始缺题（缺口）" else -> "作答" }
                         val line = if (e.kind == K_SEED_GAP) {
                             "${fmtTime(e.ts)} · $nm · $kind（不写数值证据，封顶 0.5）"
                         } else {
-                            "${fmtTime(e.ts)} · $nm · ${if (e.source == "review") "复习" else "作答"} · AI ${if ((e.aiVerdict ?: 0f) >= 0.5f) "对" else "错"} / 自评 ${e.selfReport ?: 0f} / ${e.hintTier ?: "-"} / ${e.d0 ?: 0f}★ / α ${"%.2f".format(e.alpha ?: 0f)} / ${"%.2f".format(e.mBefore ?: 0f)}→${"%.2f".format(e.mAfter ?: 0f)}${if (e.reviewFail) " / 复习失败" else ""}"
+                            "${fmtTime(e.ts)} · $nm · ${if (e.source == "review") "复习" else "作答"} · 结果 ${if ((e.aiVerdict ?: 0f) >= 0.5f) "对" else "错"} / 自评 ${e.selfReport ?: 0f} / ${e.hintTier ?: "-"} / ${e.d0 ?: 0f}★ / α ${"%.2f".format(e.alpha ?: 0f)} / ${"%.2f".format(e.mBefore ?: 0f)}→${"%.2f".format(e.mAfter ?: 0f)}${if (e.reviewFail) " / 复习失败" else ""}"
                         }
                         Text(line, fontSize = 11.sp, color = CInk, modifier = Modifier.padding(top = 3.dp))
                     }
-                    if (evidenceHasMore) {
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    loadingMoreEvidence = true
-                                    val beforeId = evList.lastOrNull()?.id
-                                    val more = App.dao.evidencePage(beforeId, 25)
-                                    evList = evList + more
-                                    evidenceHasMore = more.size == 25
-                                    loadingMoreEvidence = false
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                            enabled = !loadingMoreEvidence
-                        ) { Text(if (loadingMoreEvidence) "正在加载…" else "加载更早记录") }
-                    }
+                    if(shown<evList.size) Btn("加载更早记录",false) { shown+=25 }
                 }
                 Spacer(Modifier.height(8.dp))
                 Card2 {
@@ -427,7 +452,7 @@ fun ParentScreen(nav: Nav) {
                     Btn("生成点评（本次 ${if (days == 7) "周报" else "月报"} 数据）", primary = false) {
                         scope.launch {
                             try {
-                                val txt = "周期${days}天；作答${d.quizCount}次；掌握度：" + d.rows.joinToString("；") { "${it.name} ${(it.m * 100).toInt()}分" } +
+                                val txt = "周期${summary?.range}；作答${d.quizCount}次；掌握度：" + d.rows.joinToString("；") { "${it.name} ${(it.m * 100).toInt()}分" } +
                                     "；错因：" + d.causeDist.joinToString("；") { "${it.first}${it.second}" } +
                                     "；自评均值${"%.2f".format(d.selfAvg)}；AI判定均值${"%.2f".format(d.aiAvg)}"
                                 comment = Ai.reportComment(txt)

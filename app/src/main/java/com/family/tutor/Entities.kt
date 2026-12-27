@@ -192,3 +192,22 @@ data class ReportSnapshot(
     val payload: String,
     val generatedAt: Long
 )
+
+// The aggregate word_dim_state cannot tell us what happened in a given week.
+@Entity(tableName = "word_result")
+data class WordResult(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long, val wordId: Long, val mode: String, val correct: Boolean,
+    val session: String, val via: String
+)
+
+@Entity(tableName = "paper_run")
+data class PaperRun(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val started: Long, val wordIds: String, val position: Int = 0,
+    val status: String = "running", val replacementFor: Long? = null,
+    val errors: String = "[]", val via: String = ""
+)
+
+@Entity(tableName = "word_group", primaryKeys = ["batchId","wordId"])
+data class WordGroup(val batchId: Long, val wordId: Long, val sources: String = "")

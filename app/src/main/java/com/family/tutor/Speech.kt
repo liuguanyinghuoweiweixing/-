@@ -34,20 +34,36 @@ object Tts {
         }
     }
 
-    fun speak(ctx: Context, text: String, rate: Float = 1f, onDone: () -> Unit = {}) {
+    fun speak(ctx: Context, text: String, rate: Float = 1f, onFailure: (() -> Unit)? = null, onDone: () -> Unit = {}) {
+        val failed = onFailure ?: onDone
+        val generation = ++request
+        speakReady(ctx,text,rate,failed,onDone,generation,0)
+    }
+    private var request = 0
+    private val main = Handler(Looper.getMainLooper())
+    private val errors = ConcurrentHashMap<String, () -> Unit>()
+    private fun speakReady(ctx: Context,text:String,rate:Float,failed:()->Unit,onDone:()->Unit,generation:Int,retries:Int) {
+        if (generation != request) return
         init(ctx)
-        val t = tts ?: run { onDone(); return }
+        if (!ready) {
+            if (retries >= 40) failed()
+            else main.postDelayed({ speakReady(ctx,text,rate,failed,onDone,generation,retries+1) },100)
+            return
+        }
+        val t = tts ?: return failed()
         val utteranceId = "u" + System.nanoTime()
-        completions[utteranceId] = onDone
+        errors.clear(); completions.clear()
+        completions[utteranceId] = { if(request==generation) onDone() }
+        errors[utteranceId] = { if(request==generation) failed() }
         runCatching {
-            t.language = Locale.US
+            if(t.setLanguage(Locale.US) < 0) { complete(utteranceId,true);return }
             t.setSpeechRate(rate)
             installListener(t)
-            if (t.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) != TextToSpeech.SUCCESS) complete(utteranceId)
-        }.onFailure { complete(utteranceId) }
+            if (t.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) != TextToSpeech.SUCCESS) complete(utteranceId,true)
+        }.onFailure { complete(utteranceId,true) }
     }
 
-    fun stop() { runCatching { tts?.stop() } }
+    fun stop() { request++;errors.clear();completions.clear();runCatching { tts?.stop() } }
     fun shutdown() { runCatching { tts?.shutdown() }; tts = null; ready = false; listenerInstalled = false; completions.clear() }
 
     @Synchronized
@@ -55,15 +71,17 @@ object Tts {
         if (listenerInstalled) return
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) { utteranceId?.let(::complete) }
-            override fun onError(utteranceId: String?) { utteranceId?.let(::complete) }
-            override fun onError(utteranceId: String?, errorCode: Int) { utteranceId?.let(::complete) }
+            override fun onDone(utteranceId: String?) { utteranceId?.let { complete(it,false) } }
+            override fun onError(utteranceId: String?) { utteranceId?.let { complete(it,true) } }
+            override fun onError(utteranceId: String?, errorCode: Int) { utteranceId?.let { complete(it,true) } }
         })
         listenerInstalled = true
     }
 
-    private fun complete(utteranceId: String) {
-        completions.remove(utteranceId)?.let { callback -> Handler(Looper.getMainLooper()).post { callback() } }
+    private fun complete(utteranceId: String, isError:Boolean) {
+        val done=completions.remove(utteranceId)
+        val failed=errors.remove(utteranceId)
+        (if(isError) failed else done)?.let { callback -> main.post { callback() } }
     }
 }
 
@@ -134,12 +152,12 @@ class VoiceCommandListener(
         if (cmd == lastCommand && now - lastCommandAt < 1_200L) return
         lastCommand = cmd
         lastCommandAt = now
-        handler.post { onCommand(cmd) }
+        handler.post { if(running && !pausedForSpeech) onCommand(cmd) }
     }
 
     override fun onResults(results: Bundle?) {
         val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
-        list.firstOrNull()?.let(::handleText)
+        if(running && !pausedForSpeech) list.firstOrNull()?.let(::handleText)
         if (running && !pausedForSpeech) handler.postDelayed({ listen() }, 350)
     }
 
@@ -163,9 +181,12 @@ class VoiceCommandListener(
         fun parseCommand(text: String): String? {
             val t = text.replace(" ", "")
             return when {
+                t.contains("准备好") -> "begin"
+                t.contains("暂停") -> "pause"
+                t.contains("慢") || t.contains("美元的") -> "slow"
+                t.equals("ok",true) || t.contains("欧凯") -> "next"
                 t.contains("跳过") -> "skip"
                 t.contains("再来") || t.contains("重听") || t.contains("一遍") || t.contains("重复") || t.contains("再听") -> "replay"
-                t.contains("慢") -> "slow"
                 t.contains("下一个") || t.contains("可以了") || t.contains("继续") || t.contains("好了") || t.contains("下个") -> "next"
                 else -> null
             }

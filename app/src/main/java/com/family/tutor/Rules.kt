@@ -12,7 +12,7 @@ const val K_QUIZ = "quiz"
 const val K_SEED_GAP = "seed_gap"
 const val K_MIGRATION = "migration"
 
-val GRADES = listOf("七上", "七下", "八上", "八下", "九上", "九下")
+val GRADES = listOf("七上", "七下", "八上", "八下", "九上", "九下", "高一上", "高一下", "高二上", "高二下", "高三上", "高三下")
 fun gradeIndex(g: String): Int = GRADES.indexOf(g).let { if (it < 0) 99 else it }
 
 val appJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }

@@ -23,11 +23,11 @@ object App {
     lateinit var db: AppDb
     lateinit var dao: TutorDao
 
-    fun init(context: Context) {
+    @Synchronized fun init(context: Context) {
         if (::db.isInitialized) return
         ctx = context.applicationContext
         db = Room.databaseBuilder(ctx, AppDb::class.java, "tutor.db")
-            .addMigrations(AppDb.MIGRATION_1_2)
+            .addMigrations(AppDb.MIGRATION_1_2, AppDb.MIGRATION_2_3)
             .build()
         dao = db.dao()
     }
@@ -53,6 +53,10 @@ object Prefs {
 
 object Repo {
     suspend fun seedIfNeeded() {
+        if (App.dao.nodeCount() > 0 && App.dao.node("H-1A")==null) App.db.withTransaction {
+            App.dao.insertNodes(Seed.senior)
+            App.dao.upsertMethodScopes(Seed.methods)
+        }
         if (App.dao.nodeCount() == 0) {
             App.dao.insertNodes(Seed.nodes)
             App.dao.upsertMethodScopes(Seed.methods)
@@ -251,10 +255,11 @@ object ReportCalculator {
         days: Int,
         now: Long,
         nodes: Map<String, KnowledgeNode>,
-        evidence: List<Evidence>
+        evidence: List<Evidence>,
+        periodStart: Long? = null
     ): ReportData {
         val periodDays = days.coerceAtLeast(1)
-        val since = now - periodDays * DAY_MS
+        val since = periodStart ?: (now - periodDays * DAY_MS)
         val all = evidence.filter { it.ts <= now }
         val period = all.filter { it.ts >= since && it.kind == K_QUIZ }
         val rows = mutableListOf<ReportRow>()

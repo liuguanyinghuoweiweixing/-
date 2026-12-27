@@ -9,6 +9,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,6 +80,8 @@ data class Route(val name: String)
 class Nav {
     var stack by mutableStateOf(listOf(Route("home")))
     fun push(n: String) { stack = stack + Route(n) }
+    fun desk() { stack = stack.takeWhile { it.name!="vocab" } + Route("vocab") }
+    fun replace(n:String) { stack = stack.dropLast(1)+Route(n) }
     fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
     fun home() { stack = listOf(Route("home")) }
     fun selectRoot(n: String) { stack = listOf(Route(n)) }
@@ -87,6 +91,9 @@ object Session {
     var studyMode: String = "blank"
     var problemPath: String? = null
     var draftPath: String? = null
+    var paper: PaperRun? = null
+    var selected = listOf<Long>()
+    var replace: Long? = null
     var batchId: Long? = null
     var dictMode: String = WordRules.DIM_SPELL
     var dictOrder: String = "list"
@@ -150,12 +157,24 @@ fun Page(title: String, nav: Nav, scroll: Boolean = true, content: @Composable C
 @Composable
 fun Thumb(path: String?, modifier: Modifier = Modifier) {
     if (path == null) return
-    val bmp = remember(path) { runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
+    var preview by remember(path) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(path) {
+        preview = withContext(Dispatchers.IO) {
+            val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+            BitmapFactory.decodeFile(path,opts)
+            val longest=maxOf(opts.outWidth,opts.outHeight)
+            opts.inJustDecodeBounds=false
+            opts.inSampleSize=1
+            while(longest/opts.inSampleSize>1024) opts.inSampleSize*=2
+            BitmapFactory.decodeFile(path,opts)
+        }
+    }
+    val bmp = preview
     if (bmp != null) {
         Image(
             bitmap = bmp.asImageBitmap(), contentDescription = "题目照片",
             modifier = modifier.height(170.dp).fillMaxWidth().border(1.dp, CBorder, RoundedCornerShape(8.dp)),
-            contentScale = ContentScale.Crop
+            contentScale = ContentScale.Fit
         )
     }
 }
@@ -191,9 +210,14 @@ fun TutorApp() {
             App.init(ctx)
             Repo.seedIfNeeded()
             Repo.reconcileMastery()
-            accent = runCatching { AccentTheme.valueOf(App.dao.setting("theme_accent") ?: AccentTheme.Blue.name) }
-                .getOrDefault(AccentTheme.Blue)
+            accent = runCatching { AccentTheme.valueOf(App.dao.setting("theme_accent") ?: AccentTheme.Teal.name) }
+                .getOrDefault(AccentTheme.Teal).let { if(it==AccentTheme.Blue) it else AccentTheme.Teal }
             appearance = App.dao.setting("theme_mode")?.takeIf { it in setOf("system", "light", "dark") } ?: "system"
+            if (ctx.findActivity()?.intent?.getBooleanExtra("report",false)==true) {
+                ctx.findActivity()?.intent?.removeExtra("report")
+                nav.push("settings")
+                nav.push("parent")
+            }
             ready = true
             if (Prefs.grade().isBlank() && nav.stack.size == 1 && nav.stack.last().name == "home") nav.push("settings")
         } catch (e: Exception) {
@@ -206,15 +230,23 @@ fun TutorApp() {
         "light" -> false
         else -> isSystemInDarkTheme()
     }
-    val chrome = (if (dark) ChromeDark else ChromeLight)[accent]
+    val baseChrome = (if (dark) ChromeDark else ChromeLight)[accent]
         ?: (if (dark) ChromeDark else ChromeLight).getValue(AccentTheme.Blue)
+    val mint = accent == AccentTheme.Teal
+    val chrome = baseChrome.copy(
+        surfaceApp = if (mint) { if(dark) Color(0xFF1C1B18) else Color(0xFFFEFBF4) }
+            else if(dark) Color(0xFF151C1B) else Color(0xFFF7F5F4),
+        surfaceCard = if (!dark) Color.White else if(mint) Color(0xFF262520) else Color(0xFF202A28),
+        accent = if(mint) { if(dark) Color(0xFF8FE0CE) else Color(0xFF176B5C) }
+            else if(dark) Color(0xFFA2CAFF) else Color(0xFF285AA5)
+    )
+    val view = LocalView.current
     val controller = ThemeController(
         accent = accent,
         mode = appearance,
         setAccent = { accent = it },
-        setMode = { appearance = it }
+        setMode = { next -> changeAppearance(view) { appearance=next } }
     )
-    val view = LocalView.current
     SideEffect {
         ctx.findActivity()?.window?.let { window ->
             WindowCompat.getInsetsController(window, view).apply {
@@ -277,8 +309,11 @@ fun TutorApp() {
                                 "guide" -> GuideScreen(nav)
                                 "mistakes" -> MistakeBookScreen(nav)
                                 "review" -> ReviewScreen(nav)
+                                "growth" -> Page("我的成长",nav) { GrowthPanel(nav,false) }
                                 "parent" -> ParentScreen(nav)
-                                "vocab" -> VocabScreen(nav)
+                                "vocab", "shelf", "queue", "prepare", "paper", "donePaper", "paperResult", "selfCheck" -> key(nav.stack.last().name) { PaperDesk(nav) }
+                                "captureList","capturePaper" -> WordCamera(nav)
+                                "aux" -> VocabScreen(nav)
                                 "dictation" -> DictationScreen(nav)
                                 else -> HomeScreen(nav)
                             }
@@ -296,7 +331,7 @@ private val mainDestinations = listOf(
     MainDestination("home", "首页", "⌂"),
     MainDestination("mistakes", "错题", "▤"),
     MainDestination("review", "复习", "↻"),
-    MainDestination("vocab", "英语", "A"),
+    MainDestination("vocab", "听写", "A"),
     MainDestination("settings", "设置", "⚙")
 )
 
@@ -307,8 +342,8 @@ private fun AdaptiveAppFrame(nav: Nav, content: @Composable () -> Unit) {
     val current = nav.stack.last().name
     val selected = when (current) {
         "parent" -> "settings"
-        "dictation" -> "vocab"
-        "capture", "guide" -> "home"
+        "dictation", "shelf", "queue", "prepare", "paper", "donePaper", "paperResult", "selfCheck", "captureList", "capturePaper", "aux" -> "vocab"
+        "capture", "guide", "growth" -> "home"
         else -> current
     }
     Row(Modifier.fillMaxSize().background(CBg)) {
@@ -391,11 +426,30 @@ fun HomeScreen(nav: Nav) {
     ) {
         val today = SimpleDateFormat("M月d日 · EEEE", Locale.CHINA).format(Date())
         Card2(Modifier.fillMaxWidth()) {
-            Text(today, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = CMuted)
-            Text("今天，先从一道题开始。", fontSize = if (wideLayout) 27.sp else 23.sp, fontWeight = FontWeight.Bold, color = CInk, modifier = Modifier.padding(top = 4.dp))
+            val theme=LocalThemeController.current
+            val scope=rememberCoroutineScope()
+            val isDark=LocalDarkMode.current
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                Text(today, fontSize = 14.sp, color = CMuted)
+                TextButton(onClick={
+                    val next=if(isDark) "light" else "dark"
+                    theme.setMode(next)
+                    scope.launch { Prefs.set("theme_mode",next) }
+                }) { Text(if(isDark) "切换浅色" else "切换夜间") }
+            }
+            Text("有道题卡住了？", fontSize = if (wideLayout) 27.sp else 23.sp, fontWeight = FontWeight.Bold, color = CInk, modifier = Modifier.padding(top = 4.dp))
             Text("${grade.ifBlank { "请先设置当前学段" }} · 每一步都会记下来，慢慢把不会的变成会。", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 3.dp))
         }
 
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            Btn("拍题求助",modifier=Modifier.weight(1f).heightIn(min=54.dp)){
+                Session.studyMode="blank";nav.push("capture")
+            }
+            Btn("检查作业",false,modifier=Modifier.weight(1f).heightIn(min=54.dp)){
+                Session.studyMode="attempted";nav.push("capture")
+            }
+        }
+        GrowthPanel(nav,true)
         if (wideLayout) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HomeStat("题目记录", mistakes.toString(), Modifier.weight(1f))
@@ -422,13 +476,11 @@ fun HomeScreen(nav: Nav) {
                 horizontalArrangement = Arrangement.spacedBy(Space.S2),
                 verticalAlignment = Alignment.Top
             ) {
-                HomeMathGroup(nav, Modifier.weight(1f))
                 HomeReviewGroup(nav, Modifier.weight(1f))
                 HomeFamilyGroup(nav, Modifier.weight(1f))
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(Space.S2)) {
-                HomeMathGroup(nav)
                 HomeReviewGroup(nav)
                 HomeFamilyGroup(nav)
             }
@@ -463,18 +515,9 @@ private fun HomeGroup(
 }
 
 @Composable
-private fun HomeMathGroup(nav: Nav, modifier: Modifier = Modifier) {
-    HomeGroup("数学", modifier) {
-        Btn("拍一道还没做的题") { Session.studyMode = "blank"; nav.push("capture") }
-        Spacer(Modifier.height(Space.S2))
-        Btn("我做过了，帮我看看", primary = false) { Session.studyMode = "attempted"; nav.push("capture") }
-    }
-}
-
-@Composable
 private fun HomeReviewGroup(nav: Nav, modifier: Modifier = Modifier) {
     HomeGroup("复习与记录", modifier) {
-        Btn("本周复习（周场）", primary = false) { nav.push("review") }
+        Btn("本周复习", primary = false) { nav.push("review") }
         Spacer(Modifier.height(Space.S2))
         Btn("错题集", primary = false) { nav.push("mistakes") }
     }
@@ -497,11 +540,17 @@ fun SettingsScreen(nav: Nav) {
     var keySuffix by remember { mutableStateOf("") }
     var hasSavedKey by remember { mutableStateOf(false) }
     var savedMsg by remember { mutableStateOf("") }
+    var unread by remember { mutableStateOf(false) }
     var showKey by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         grade = Prefs.grade()
         val storedKey = Prefs.apiKey()
+        val records=history()
+        unread=Cycle.entries.any { cycle ->
+            val previous=records.report(cycle,java.time.LocalDate.now(),1)
+            previous.hasData && App.dao.setting("read_$cycle") != previous.range.end.toString()
+        }
         hasSavedKey = storedKey.isNotBlank()
         keySuffix = storedKey.takeLast(4)
     }
@@ -510,7 +559,7 @@ fun SettingsScreen(nav: Nav) {
         Card2 {
             Text("外观", fontWeight = FontWeight.Bold, color = CPrimary)
             Text("强调色", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
-            AccentTheme.values().toList().chunked(4).forEach { row ->
+            listOf(AccentTheme.Teal,AccentTheme.Blue).chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     row.forEach { option ->
                         val selected = themeController.accent == option
@@ -522,7 +571,7 @@ fun SettingsScreen(nav: Nav) {
                             },
                             modifier = buttonModifier,
                             contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)
-                        ) { Text(option.label, fontSize = 12.sp) }
+                        ) { Text(if(option == AccentTheme.Teal) "流光薄荷绿" else "经典蓝", fontSize = 12.sp) }
                         else OutlinedButton(
                             onClick = {
                                 themeController.setAccent(option)
@@ -530,9 +579,9 @@ fun SettingsScreen(nav: Nav) {
                             },
                             modifier = buttonModifier,
                             contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)
-                        ) { Text(option.label, fontSize = 12.sp) }
+                        ) { Text(if(option == AccentTheme.Teal) "流光薄荷绿" else "经典蓝", fontSize = 12.sp) }
                     }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
                 Spacer(Modifier.height(4.dp))
             }
@@ -618,14 +667,14 @@ fun SettingsScreen(nav: Nav) {
         Spacer(Modifier.height(10.dp))
         Card2 {
             Text("家长模式", fontWeight = FontWeight.Bold, color = CPrimary)
-            Text("查看学习报告和证据明细；需输入家长 PIN。", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
+            Text(if(unread) "有新报告，输入家长 PIN 查看。" else "输入家长 PIN 查看周报和月报。", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(8.dp))
             Btn("进入家长模式", primary = false) { nav.push("parent") }
         }
         Spacer(Modifier.height(10.dp))
         Card2 {
             Text("关于", fontWeight = FontWeight.Bold, color = CPrimary)
-            Text("学习辅导 v0.4.0。数据只存在本机；拍照解题时题目照片会发送至 DeepSeek 用于识别与讲解。手机和平板可分别使用，各自数据暂不互通。",
+            Text("学习辅导 v0.5.0。数据只存在本机；拍照解题时题目照片会发送至 DeepSeek 用于识别与讲解。手机和平板可分别使用，各自数据暂不互通。",
                 fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
             Text("已配置 Key：${if (hasSavedKey) "是（末4位 $keySuffix）" else "否"}", fontSize = 13.sp, color = CMuted)
         }
@@ -816,7 +865,11 @@ fun GuideScreen(nav: Nav) {
                 aiVerdict = aiVerdict, selfReport = maxOf(0f, selfReport),
                 hintTier = tier, d0 = d0, isReview = false, tagJson = tag
             )
-            savedMsg = if (aiVerdict) "已记录：这次做对了。该知识点的复习时间已排好。" else "已记录：这次没做对，已放进错题集，会按间隔安排复习。"
+            savedMsg = when {
+                usedSolution -> "已记录这次自评。合上解析，试着自己讲一遍「$nodeName」的关键步骤。"
+                aiVerdict -> "这次做对了！试着说一说「$nodeName」这一步为什么这样做。"
+                else -> "已放进错题集。下次先圈出已知条件，检查「$nodeName」的第一步。"
+            }
             phase = "done"
         } catch (e: Exception) {
             err = e.message ?: "保存失败"

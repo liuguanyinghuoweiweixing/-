@@ -21,7 +21,21 @@ object Seed {
         prereqIds = idsJson(pre), aliases = idsJson(alias)
     )
 
-    val nodes: List<KnowledgeNode> = listOf(
+    val senior = listOf(
+        n("H-1A","集合与函数","集合、函数性质与基本不等式","高一上"),
+        e("EH-1A","语法","句子成分与基本句型","高一上"),
+        n("H-1B","向量","平面向量与三角恒等变换","高一下"),
+        e("EH-1B","语法","定语从句与非谓语动词","高一下"),
+        n("H-2A","解析几何","直线、圆与圆锥曲线","高二上"),
+        e("EH-2A","阅读","篇章结构与推断","高二上"),
+        n("H-2B","导数","导数与函数单调性","高二下"),
+        e("EH-2B","语法","名词性从句与虚拟语气","高二下"),
+        n("H-3A","综合复习","数列与概率统计","高三上"),
+        e("EH-3A","写作","应用文写作","高三上"),
+        n("H-3B","综合复习","函数与几何综合应用","高三下"),
+        e("EH-3B","写作","读后续写","高三下")
+    )
+    val nodes: List<KnowledgeNode> = senior + listOf(
         // ---------- 七上 ----------
         n("M-7A-001", "有理数", "有理数的概念与分类", "七上"),
         n("M-7A-002", "有理数", "数轴与相反数", "七上", pre = listOf("M-7A-001")),
@@ -146,8 +160,8 @@ object Seed {
         MethodScope("相似三角形", "九下"),
         MethodScope("锐角三角函数", "九下"),
         MethodScope("反比例函数", "九下"),
-        MethodScope("平面向量", "高中"),
-        MethodScope("导数", "高中"),
-        MethodScope("三角恒等变换", "高中")
+        MethodScope("平面向量", "高一下"),
+        MethodScope("导数", "高二下"),
+        MethodScope("三角恒等变换", "高一下")
     )
 }
