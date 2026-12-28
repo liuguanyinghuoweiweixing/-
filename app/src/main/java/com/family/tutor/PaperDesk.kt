@@ -93,16 +93,16 @@ fun PaperDesk(nav: Nav) {
     if(options) ModalBottomSheet(onDismissRequest={options=false;Tts.stop()}) {
         Column(Modifier.padding(18.dp)) {
             Text("听写设置 · 每词读两遍")
-            Row {
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 listOf("按顺序","随机").forEachIndexed { i,label ->
-                    Btn(label,shuffle==(i==1),modifier=Modifier.weight(1f)) {
+                    Choice(label,shuffle==(i==1),modifier=Modifier.weight(1f)) {
                         shuffle=i==1;scope.launch{Prefs.set("paperRandom",shuffle.toString())}
                     }
                 }
             }
-            Row {
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 for((rate,t) in listOf(.6f to "慢速",.87f to "正常",1.05f to "稍快")){
-                    Btn(t,speed==rate,modifier=Modifier.weight(1f)) {
+                    Choice(t,speed==rate,modifier=Modifier.weight(1f)) {
                         speed=rate;scope.launch{Prefs.set("paperRate",rate.toString())}
                     }
                 }
@@ -120,23 +120,22 @@ fun PaperDesk(nav: Nav) {
         if(error.isNotBlank()) Text(error,color=CWarn)
         when(route){
             "vocab" -> {
-                Card2 {
-                    Text("我来念，你来写",style=MaterialTheme.typography.headlineSmall,color=CPrimary)
-                    Text("拍下这次要听写的词，准备好纸和笔。",modifier=Modifier.padding(vertical=12.dp))
-                    Btn("开始纸笔听写") { gate { nav.push("captureList") } }
-                }
-                if(pending.isNotEmpty()) Btn("待检查 · ${pending.size} 次",false){nav.push("queue")}
+                LaunchPanel(true,{gate { nav.push("captureList") }})
                 runs.filter { it.status=="running" }.forEach { r->
-                    Card2(Modifier.padding(top=8.dp)) {
-                        Btn("继续上次听写 · ${r.position}/${r.ids().size}"){resume(r)}
-                        Btn("从头开始",false){ save { val fresh=r.copy(position=0);App.dao.updatePaper(fresh);resume(fresh) } }
-                    }
+                    Entry("继续上次听写 · ${r.position}/${r.ids().size}",
+                        fmtTime(r.started)+" · 从第 ${r.position+1} 个词继续",R.drawable.v3_play){resume(r)}
+                    Btn("从头开始",false){ save {
+                        val fresh=r.copy(position=0)
+                        App.dao.updatePaper(fresh)
+                        resume(fresh)
+                    } }
                 }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                    Btn("辅助练习",false,modifier=Modifier.weight(1f).heightIn(min=78.dp)){nav.push("aux")}
-                    Btn("我的词库",false,modifier=Modifier.weight(1f).heightIn(min=78.dp)){nav.push("shelf")}
-                }
+                if(pending.isNotEmpty()) Entry("待检查 · ${pending.size} 次","拍照检查或自己核对",R.drawable.v3_clock){nav.push("queue")}
+                PairLayout(LocalDisplayWidth.current>720.dp,left={
+                    Entry("辅助练习","拼写、认义、听音选词",R.drawable.v3_english){nav.push("aux")}
+                },right={
+                    Entry("我的词库","找单词、看记录、复习错词",R.drawable.v3_book,warm=true){nav.push("shelf")}
+                })
             }
             "queue" -> for(r in pending) Card2(Modifier.padding(bottom=10.dp)){
                 Text("${fmtTime(r.started)} · ${r.ids().size} 个词")
@@ -147,25 +146,36 @@ fun PaperDesk(nav: Nav) {
                 }
             }
             "shelf" -> WordShelf(words,runs){ ids->gate { preparePaper(nav,ids) } }
-            "prepare" -> Card2 {
-                Session.selected.forEachIndexed { i,id->
-                    words[id]?.let { Text("${i+1}.  ${it.word}    ${parseIds(it.meanings).firstOrNull().orEmpty()}",modifier=Modifier.padding(vertical=7.dp)) }
+            "prepare" -> {
+                Card2 {
+                    Session.selected.forEachIndexed { i,id->
+                        if(i>0) HorizontalDivider(color=CBorder)
+                        words[id]?.let { word->
+                            Row(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                Text((i+1).toString(),color=CMuted)
+                                Text(word.word,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=LocalReadSize.current)
+                                Text(parseIds(word.meanings).firstOrNull().orEmpty(),Modifier.weight(.8f),color=CMuted)
+                            }
+                        }
+                    }
                 }
-                Btn("开始听写",enabled=!busy){ save {
+                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                Btn("开始听写",enabled=!busy,modifier=Modifier.weight(1.55f),icon=R.drawable.v3_english){ save {
                     val ids=if(shuffle)Session.selected.shuffled() else Session.selected
                     val fresh=PaperRun(started=System.currentTimeMillis(),wordIds=idsJson(ids.map { it.toString() }),replacementFor=Session.replace)
                     val id=App.dao.insertPaper(fresh)
                     Session.paper=fresh.copy(id=id)
                     nav.desk();nav.push("paper")
                 }}
-                Btn("设置",false){options=true}
+                Btn("设置",false,!busy,Modifier.weight(1f),R.drawable.v3_settings){options=true}
+                }
             }
-            "paper" -> if(run!=null) PaperLive(run,words,speed){ finished->
+            "paper" -> if(run!=null) PaperLive(run,words,speed,{nav.desk()}){ finished->
                 Session.paper=finished;nav.desk();nav.push("donePaper")
             }
             "donePaper" -> Card2 {
-                Text("写完啦！现在来核对一下。",fontWeight=FontWeight.Bold)
-                Btn("拍照检查听写本"){nav.push("capturePaper")}
+                Section("写完啦！现在来核对一下。",R.drawable.v3_check)
+                Btn("拍照检查听写本",icon=R.drawable.v3_camera){nav.push("capturePaper")}
                 Btn("自己核对",false){nav.push("selfCheck")}
                 Btn("稍后处理",false){nav.desk()}
             }
@@ -293,12 +303,12 @@ fun WordShelf(words:Map<Long,VocabWord>,runs:List<PaperRun>,practice:(List<Long>
         Btn("取消",false){form=false}
     } else if(book!=null){
         Btn("返回课本",false){book=null}
-        units.forEach { (label,list)->Btn("$label · ${list.size} 词",false){selected=label} }
+        units.forEach { (label,list)->Entry(label,"${list.size} 词",if(label=="待巩固")R.drawable.v3_review else R.drawable.v3_date,warm=label=="待巩固"){selected=label} }
     } else {
-        Btn("导入课本或词表"){form=true}
-        for(name in books.keys) Btn(name,false){book=name}
+        Btn("导入课本或词表",icon=R.drawable.v3_book){form=true}
+        for(name in books.keys) Entry(name,"查看单元与听写记录",R.drawable.v3_book){book=name}
         groups.filterKeys { it !in units }.forEach { (label,list)->
-            Btn("$label · ${list.size} 词",false){selected=label}
+            Entry(label,"${list.size} 词",if(label=="待巩固")R.drawable.v3_review else R.drawable.v3_date,warm=label=="待巩固"){selected=label}
         }
         Text("错词需在不同日期连续写对两次，才会移出待巩固。",color=CMuted)
     }

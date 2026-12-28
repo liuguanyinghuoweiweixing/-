@@ -31,9 +31,9 @@ fun VocabScreen(nav:Nav) {
     LaunchedEffect(Unit) { batches=App.dao.batches() }
     Page("辅助练习",nav) {
         Card2 {
-            Text("选一种练习",color=CPrimary,fontWeight=FontWeight.Bold)
+            Section("选一种练习",R.drawable.v3_english)
             for ((m,label) in listOf(WordRules.DIM_SPELL to "听音拼写",WordRules.DIM_MEANING to "看词认义",WordRules.DIM_LISTEN to "听音选词")) {
-                Btn(label,primary=mode==m) { mode=m }
+                Choice(label,mode==m,Modifier.fillMaxWidth()) { mode=m }
             }
             Box {
                 TextButton(onClick={expanded=true}) { Text("词组："+(batches.find { it.id==batch }?.title ?: "全部单词")+" ▾") }
@@ -229,7 +229,7 @@ fun DictationScreen(nav: Nav) {
         }
     }
 
-    Page("听写", nav) {
+    Page("辅助练习", nav) {
         when (phase) {
             "loading" -> CircularProgressIndicator(Modifier.size(26.dp))
             "empty" -> Card2 {
@@ -238,10 +238,10 @@ fun DictationScreen(nav: Nav) {
                 Btn("返回", primary = false) { nav.pop() }
             }
             "finished" -> Card2 {
-                Text("本次听写完成", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 17.sp)
+                Section("本次练习完成",R.drawable.v3_check)
                 Text("共 ${words.size} 个词 · 答对 $correctCount 个 · ${if(correctCount==words.size) "这轮全部做对了！" else Skill.entries.first { it.mode==mode }.child}", fontSize = 14.sp, color = CInk, modifier = Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(10.dp))
-                Btn("返回词库") { nav.pop() }
+                Btn("返回词库") { nav.replace("shelf") }
                 Spacer(Modifier.height(6.dp))
                 Btn("回首页", primary = false) { nav.home() }
             }
@@ -257,7 +257,7 @@ fun DictationScreen(nav: Nav) {
                         }
                     } else {
                         Card2 {
-                            Text(if (mode == WordRules.DIM_SPELL) "🔊 听发音，写出这个单词" else "🔊 听发音，选出你听到的单词", fontSize = 15.sp, color = CInk)
+                            Section(if (mode == WordRules.DIM_SPELL) "听发音，写出这个单词" else "听发音，选出你听到的单词", R.drawable.v3_audio)
                             Text("没听清可以说「再来一遍 / 慢一点」", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
@@ -273,16 +273,16 @@ fun DictationScreen(nav: Nav) {
                             Btn("提交（或说「可以了 / 下一个」）") { submitSpell() }
                         } else {
                             options.forEachIndexed { i, opt ->
-                                OutlinedButton(onClick = { scope.launch { answer(i == correctIdx) } }, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                                    Text(opt, fontSize = 16.sp)
-                                }
+                                Btn(opt,false,modifier=Modifier.padding(bottom=7.dp)){ scope.launch { answer(i==correctIdx) } }
                             }
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { replays += 1; speakWord() }, modifier = Modifier.weight(1f), enabled = mode != WordRules.DIM_MEANING) { Text("再来一遍", fontSize = 13.sp) }
-                            OutlinedButton(onClick = { replays += 1; speakWord(0.65f) }, modifier = Modifier.weight(1f), enabled = mode != WordRules.DIM_MEANING) { Text("慢一点", fontSize = 13.sp) }
-                            OutlinedButton(onClick = { scope.launch { answer(false) } }, modifier = Modifier.weight(1f)) { Text("跳过", fontSize = 13.sp) }
+                            if(mode!=WordRules.DIM_MEANING){
+                                Btn("再来一遍",false,modifier=Modifier.weight(1.5f)){replays+=1;speakWord()}
+                                Btn("慢一点",false,modifier=Modifier.weight(1.2f)){replays+=1;speakWord(.65f)}
+                            }
+                            Btn("跳过",false,modifier=Modifier.weight(1f)){scope.launch { answer(false) }}
                         }
                     } else {
                         Card2 {

@@ -1,6 +1,13 @@
 package com.family.tutor
 
 import android.Manifest
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.*
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,7 +24,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
 
 @Composable
-fun PaperLive(initial:PaperRun, words:Map<Long,VocabWord>, speed:Float, finish:(PaperRun)->Unit) {
+fun PaperLive(initial:PaperRun, words:Map<Long,VocabWord>, speed:Float, leave:()->Unit, finish:(PaperRun)->Unit) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     val life=LocalLifecycleOwner.current.lifecycle
@@ -79,24 +86,47 @@ fun PaperLive(initial:PaperRun, words:Map<Long,VocabWord>, speed:Float, finish:(
         onDispose { listener?.destroy() }
     }
     Card2 {
-        Text("第 ${(run.position+1).coerceAtMost(ids.size)} / ${ids.size} 个词",style=MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(16.dp))
-        when (phase) {
-            "ready" -> {
-                Text(if(voice) "准备好纸笔，说「准备好了」。" else "准备好纸笔后，点击下方按钮。")
-                Btn("我准备好了") { command("begin") }
-            }
-            "playing" -> { Text("正在读两遍，慢慢写。");Btn("暂停",false){command("pause")} }
-            "wait" -> {
-                Text(if(voice) "正在听你说话 · 写完说「可以了」或 OK" else "语音指令不可用，请用按钮继续。")
-                Btn(if(run.position==ids.lastIndex) "完成听写" else "下一个") { command("next") }
-                Btn("再来一遍",false) { command("replay") }
-                Btn("慢一点",false) { command("slow") }
-                Btn("暂停",false) { command("pause") }
-            }
-            "error" -> { Text("没有成功朗读，请检查系统英语语音包。");Btn("重试"){command("replay")} }
-            else -> Text("正在保存进度…")
+        Row(Modifier.fillMaxWidth(),Arrangement.SpaceBetween,Alignment.CenterVertically) {
+            TextButton(onClick=leave,enabled=phase!="saving"){ Glyph(R.drawable.v3_back);Text("保存退出") }
+            if(phase=="playing" || phase=="wait") TextButton(onClick={command("pause")}){ Text("暂停") }
         }
-        Text(message.ifEmpty { "退出后可以从这个词继续。" },color=CMuted)
+        Column(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally,
+            verticalArrangement=Arrangement.spacedBy(16.dp)){
+            Text("${(run.position+1).coerceAtMost(ids.size)} / ${ids.size}",color=CPrimary,fontSize=22.sp)
+            Row(Modifier.size(124.dp).background(Tint,CircleShape),horizontalArrangement=Arrangement.Center,
+                verticalAlignment=Alignment.CenterVertically) {
+                for(h in listOf(12,20,36,22,50,35,14,27,45,30,16)){
+                    Box(Modifier.padding(horizontal=2.dp).width(4.dp).height(h.dp).background(CPrimary,CircleShape))
+                }
+            }
+            val title=when(phase){
+                "ready"->"准备好纸笔了吗？"
+                "playing"->if(slow)"正在慢读" else "正在朗读"
+                "wait"->"写好了吗？"
+                "error"->"没有听到发音"
+                else->"正在保存进度…"
+            }
+            Text(title,Modifier.semantics { liveRegion=LiveRegionMode.Polite },color=CInk,fontWeight=FontWeight.Bold,fontSize=24.sp)
+            Text(when(phase){
+                "ready"->if(voice)"说“准备好了”，或点击下面的按钮" else "准备好纸笔后，点击下面的按钮。"
+                "playing"->"听两遍，在本子上写下单词。"
+                "wait"->if(voice)"写好了，说“可以了”或 OK" else "请用下面的按钮继续。"
+                "error"->"请检查系统英语语音包，再试一次。"
+                else->""
+            },fontSize=LocalReadSize.current,lineHeight=32.sp,textAlign=TextAlign.Center)
+            if(phase=="ready" || phase=="wait")Text(if(voice)"正在听你说话" else "语音指令未开启",color=CMuted)
+        }
+        when(phase){
+            "ready"->Btn("我准备好了",icon=R.drawable.v3_audio){command("begin")}
+            "error"->Btn("重试"){command("replay")}
+            "wait"->{
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Btn("再来一遍",false,modifier=Modifier.weight(1f),icon=R.drawable.v3_audio){command("replay")}
+                    Btn("慢一点",false,modifier=Modifier.weight(1f)){command("slow")}
+                }
+                Btn(if(run.position==ids.lastIndex)"完成听写" else "下一个"){command("next")}
+            }
+        }
+        if(message.isNotEmpty()) Text(message,color=CWarn)
     }
 }

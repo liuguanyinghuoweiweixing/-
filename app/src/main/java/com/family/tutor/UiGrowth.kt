@@ -1,6 +1,8 @@
 package com.family.tutor
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Image
@@ -31,7 +33,7 @@ fun Radar(axes: List<Axis>, demo: Boolean = false) {
     val surface = CCard
     var preview by remember { mutableStateOf(false) }
     val desc = axes.joinToString("，") { "${it.skill.label} 本期${it.now.text} 上期${it.before.text}" }
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().background(Faint,RoundedCornerShape(18.dp)).padding(6.dp), contentAlignment = Alignment.Center) {
         BoxWithConstraints(Modifier.widthIn(max = 440.dp).fillMaxWidth().aspectRatio(1f)) {
             val side = maxWidth
             Canvas(Modifier.fillMaxSize().semantics { contentDescription = desc }) {
@@ -69,7 +71,7 @@ fun Radar(axes: List<Axis>, demo: Boolean = false) {
                     x = side * (.39f * cos(angle).toFloat()), y = side * (.39f * sin(angle).toFloat())
                 ), horizontalAlignment = Alignment.CenterHorizontally) {
                     Image(painterResource(a.skill.icon),null,Modifier.size((side*.085f).coerceIn(20.dp,32.dp)))
-                    Text(a.skill.label,color=CInk,fontSize=13.sp,lineHeight=17.sp)
+                    Text(a.skill.label,color=CInk,fontSize=with(androidx.compose.ui.platform.LocalDensity.current){(side*.058f).coerceAtMost(15.dp).toSp()},fontWeight=FontWeight.Bold)
                 }
             }
         }
@@ -92,43 +94,74 @@ fun Radar(axes: List<Axis>, demo: Boolean = false) {
 fun GrowthPanel(nav: Nav, compact: Boolean) {
     var report by remember { mutableStateOf<GrowthReport?>(null) }
     var hasWords by remember { mutableStateOf(false) }
+    var due by remember { mutableStateOf(emptyList<Long>()) }
     LaunchedEffect(Unit) {
         val records = history()
         hasWords = App.dao.wordCount() > 0
+        due=dueWords(records.words).toList()
         report = withContext(Dispatchers.Default) { records.report(Cycle.WEEK,LocalDate.now()) }
     }
-    Card2 {
-        Text(if(compact) "我的成长" else "这一周，我学会了什么？",fontWeight=FontWeight.Bold,color=CPrimary,fontSize=19.sp)
-        report?.let { r ->
-            if (!compact) {
-                Text("本周和上周比，只看自己的变化。",color=CMuted)
-                Radar(r.axes)
-            }
-            Text(r.praise, color=CInk,modifier=Modifier.padding(vertical=8.dp))
-            Text("下一步 · "+(r.topic ?: r.focus.label),fontWeight=FontWeight.Bold,color=CPrimary)
-            Text(r.focus.child,color=CInk)
-            Spacer(Modifier.height(8.dp))
-            if (compact) Btn("查看成长",false) { nav.push("growth") }
-            else {
-                Btn("现在去练") {
-                    when (r.focus) {
-                        Skill.SOLVE -> {
-                            Session.studyMode="blank"
-                            nav.push(if (r.answers.isEmpty()) "capture" else "mistakes")
-                        }
-                        Skill.WRITE, Skill.RECALL -> nav.push("shelf")
-                        else -> {
-                            Session.dictMode = r.focus.mode!!
-                            Session.batchId = null
-                            nav.push(if (hasWords) "dictation" else "vocab")
-                        }
-                    }
-                }
-                Btn("英语听写",false) { nav.push("vocab") }
-                Btn("本周复习",false) { nav.push("review") }
-            }
-        } ?: CircularProgressIndicator()
+    val r=report ?: run { CircularProgressIndicator();return }
+    val wide=LocalDisplayWidth.current>740.dp
+    val topic=r.topic ?: r.focus.label
+    fun english() {
+        if(due.isNotEmpty()) preparePaper(nav,due) else nav.push("vocab")
     }
+    fun practice(){
+        when(r.focus){
+            Skill.SOLVE -> {
+                Session.studyMode="blank"
+                nav.push(if(r.answers.isEmpty()) "capture" else "mistakes")
+            }
+            Skill.WRITE, Skill.RECALL -> english()
+            else -> {
+                Session.dictMode=r.focus.mode!!
+                Session.batchId=null
+                nav.push(if(hasWords)"dictation" else "vocab")
+            }
+        }
+    }
+    if(compact){
+        Card2 {
+            Section("我的成长",R.drawable.v3_spark){Link("查看成长"){ nav.push("growth") }}
+            Text("看懂自己的进步，决定今天先练什么。",color=CMuted,fontSize=14.sp)
+            val notes=listOf("本周收获" to r.praise,"下一步" to r.focus.child,
+                "英语" to if(due.isEmpty()) "拍下今天要听写的词。" else "再听写 ${due.size} 个错词。")
+            if(wide) Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                notes.forEach { (t,v)-> Note(t,v,Modifier.weight(1f)) }
+            } else notes.forEach { (t,v)->Note(t,v) }
+        }
+        return
+    }
+    Card2 {
+        Section("这一周，我学会了什么？",R.drawable.v3_spark)
+        Text("本周和上周比，只看自己的变化。",color=CMuted)
+        PairLayout(wide,left={
+            Radar(r.axes)
+        },right={
+            Note("值得肯定",r.praise)
+            Note("今天的重点",topic)
+            Note("下一步",r.focus.child)
+            Btn("现在去练",icon=R.drawable.v3_right){practice()}
+        })
+        Text(if(r.axes.any { it.delta!=null })"图里是做过的练习，不是考试分数。" else "还需要更多练习记录才能看出变化。",color=CMuted,fontSize=14.sp)
+    }
+    PairLayout(wide,left={
+        Card2 {
+            Section("答题与复习",R.drawable.v3_review)
+            val solve=r.axes.first { it.skill==Skill.SOLVE }
+            Text("作答 ${r.answers.size} 次 · 独立解题 ${solve.now.text}")
+            Text("提示和解析单独记录。",color=CMuted)
+            Btn("本周复习",false){nav.push("review")}
+        }
+    },right={
+        Card2 {
+            Section("英语听写",R.drawable.v3_english)
+            Text("本周核对了 ${r.results.filter { it.mode==PAPER }.distinctBy { it.session }.size} 次听写。")
+            r.axes.filter { it.skill.mode!=null }.forEach { Text(it.skill.label+" · "+it.now.text,color=CMuted) }
+            Btn(if(due.isEmpty())"去听写" else "重听 ${due.size} 个错词",false){english()}
+        }
+    })
 }
 
 @Composable

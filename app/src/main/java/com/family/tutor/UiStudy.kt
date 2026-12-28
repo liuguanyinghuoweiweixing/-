@@ -26,68 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun MistakeBookScreen(nav: Nav) {
-    var questions by remember { mutableStateOf(listOf<Question>()) }
-    var nodeNames by remember { mutableStateOf(mapOf<String, String>()) }
-    var mastery by remember { mutableStateOf(mapOf<String, MasteryState>()) }
-    var openId by remember { mutableStateOf<Long?>(null) }
-    var visibleCount by remember { mutableIntStateOf(40) }
-
-    LaunchedEffect(Unit) {
-        questions = App.dao.allQuestions()
-        nodeNames = App.dao.nodes().associate { it.id to it.name }
-        mastery = App.dao.allMastery().associateBy { it.nodeId }
-    }
-
-    Page("错题集", nav) {
-        Text("拍过的题都会入库（含做对的）。这里显示的是孩子的过程状态，不是分数。", fontSize = 12.sp, color = CMuted)
-        Spacer(Modifier.height(8.dp))
-        if (questions.isEmpty()) {
-            Card2 { Text("还没有题目。去首页拍一道吧。", fontSize = 14.sp, color = CMuted) }
-        }
-        for (q in questions.take(visibleCount)) {
-            val nodes = parseIds(q.nodeIds)
-            val primary = nodes.firstOrNull().orEmpty()
-            val st = mastery[primary]
-            val label = when {
-                st == null || st.nQuiz == 0 -> "未测"
-                st.graduatedAt != null -> "已掌握"
-                st.gradStreak > 0 -> "连续独立做对 ${st.gradStreak} 次"
-                else -> "待攻克"
-            }
-            Card2(Modifier.padding(bottom = 8.dp)) {
-                Text(
-                    q.stemText.ifBlank { "（拍照题，点开看详情）" }.let { if (it.length > 70) it.take(70) + "…" else it },
-                    fontSize = 14.sp, color = CInk, fontWeight = FontWeight.Medium
-                )
-                Text(
-                    "${if (q.subject == "math") "数学" else "英语"} · 难度 ${"★".repeat(q.difficultyD0)} · ${nodes.joinToString("、") { nodeNames[it] ?: it }} · 状态：$label" + if (st?.seedGapOpen == true) " · 含初始缺口" else "",
-                    fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp)
-                )
-                Row(Modifier.padding(top = 4.dp)) {
-                    TextButton(onClick = { openId = if (openId == q.id) null else q.id }) {
-                        Text(if (openId == q.id) "收起" else "查看", fontSize = 13.sp)
-                    }
-                }
-                if (openId == q.id) {
-                    if (q.answerText.isNotBlank()) Text("参考答案：${q.answerText}", fontSize = 13.sp, color = CInk)
-                    Text("来源：${q.source} · 时间：${fmtTime(q.createdAt)}", fontSize = 12.sp, color = CMuted)
-                    q.imagePath?.let {
-                        Thumb(it, Modifier.padding(top = 6.dp))
-                        Text("照片保存在本机：${it.substringAfterLast('/')}", fontSize = 12.sp, color = CMuted)
-                    }
-                }
-            }
-        }
-        if (questions.size > visibleCount) {
-            OutlinedButton(onClick = { visibleCount += 40 }, modifier = Modifier.fillMaxWidth()) {
-                Text("继续显示（${minOf(40, questions.size - visibleCount)} 条；共 ${questions.size} 条）")
-            }
-        }
-    }
-}
-
-@Composable
 fun ReviewScreen(nav: Nav) {
     val scope = rememberCoroutineScope()
     val weeklyKey = remember { Repo.currentWeeklyKey() }
@@ -146,7 +84,7 @@ fun ReviewScreen(nav: Nav) {
         when (phase) {
             "loading" -> CircularProgressIndicator(Modifier.size(26.dp))
             "empty" -> Card2 {
-                Text(if (err.isNotBlank()) err else "本周没有要复习的内容。到期项与新学的内容会在周末组成一场周场。", fontSize = 14.sp, color = CInk)
+                Text(if (err.isNotBlank()) err else "本周没有要复习的内容。下次再来看看吧。", fontSize = 14.sp, color = CInk)
                 Spacer(Modifier.height(8.dp))
                 Btn("返回", primary = false) { nav.pop() }
             }
@@ -173,11 +111,12 @@ fun ReviewScreen(nav: Nav) {
                 if (q == null) {
                     CircularProgressIndicator(Modifier.size(24.dp))
                 } else {
+                    LinearProgressIndicator(progress={ (idx+1f)/qids.size },modifier=Modifier.fillMaxWidth())
                     Text("第 ${idx + 1} / ${qids.size} 题 · 闭卷·尽量不看笔记" + (if (q.source == "variant") " · 变式题" else " · 原题回炉"),
                         fontSize = 13.sp, color = CMuted)
                     Spacer(Modifier.height(8.dp))
                     Card2 {
-                        Text(q.stemText.ifBlank { "（原题：请对照照片/纸质题闭卷重做）" }, fontSize = 16.sp, color = CInk, lineHeight = 24.sp)
+                        Text(q.stemText.ifBlank { "（原题：请对照照片/纸质题闭卷重做）" }, fontSize = LocalReadSize.current, color = CInk, lineHeight = 32.sp)
                         Text("难度 ${"★".repeat(q.difficultyD0)}", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 6.dp))
                     }
                     if (feedback.isNotBlank()) Text(feedback, color = CInk, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
@@ -325,7 +264,7 @@ fun ParentScreen(nav: Nav) {
         if (!ready) { CircularProgressIndicator(); return@Page }
         if (!unlocked) {
             Card2 {
-                Text("家长验证", fontWeight = FontWeight.Bold, color = CPrimary, fontSize = 16.sp)
+                Section("家长验证",R.drawable.v3_lock)
                 Text("孩子看不到这个页面里的分数。请设置 / 输入家长 PIN。", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
                 if (pinHash.isBlank()) {
                     Text("首次使用：设置 4~6 位数字 PIN", fontSize = 13.sp, color = CInk, modifier = Modifier.padding(top = 8.dp))
@@ -355,7 +294,7 @@ fun ParentScreen(nav: Nav) {
         } else {
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Cycle.entries.forEach { c ->
-                    Btn(c.title,primary=c==cycle,modifier=Modifier.weight(1f)) { cycle=c;back=0 }
+                    Choice(c.title,c==cycle,Modifier.weight(1f)) { cycle=c;back=0 }
                 }
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {

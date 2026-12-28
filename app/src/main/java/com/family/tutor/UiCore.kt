@@ -57,9 +57,9 @@ data class ThemeController(
     val setMode: (String) -> Unit
 )
 
-private val LocalChrome = staticCompositionLocalOf { ChromeLight.getValue(AccentTheme.Blue) }
-private val LocalDarkMode = staticCompositionLocalOf { false }
-private val LocalThemeController = staticCompositionLocalOf<ThemeController> {
+internal val LocalChrome = staticCompositionLocalOf { ChromeLight.getValue(AccentTheme.Blue) }
+internal val LocalDarkMode = staticCompositionLocalOf { false }
+internal val LocalThemeController = staticCompositionLocalOf<ThemeController> {
     error("ThemeController is not provided")
 }
 
@@ -75,10 +75,11 @@ val COk: Color @Composable get() = if (LocalDarkMode.current) ToneDark.successIn
 val CWarn: Color @Composable get() = if (LocalDarkMode.current) ToneDark.urgentInk else Tone.urgentInk
 val CError: Color @Composable get() = if (LocalDarkMode.current) ToneDark.dangerInk else Tone.dangerInk
 
-data class Route(val name: String)
+data class Route(val name: String, val id:Long?=null)
 
 class Nav {
     var stack by mutableStateOf(listOf(Route("home")))
+    fun question(id:Long) { stack=stack+Route("question",id) }
     fun push(n: String) { stack = stack + Route(n) }
     fun desk() { stack = stack.takeWhile { it.name!="vocab" } + Route("vocab") }
     fun replace(n:String) { stack = stack.dropLast(1)+Route(n) }
@@ -109,52 +110,6 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 // ---------- 小组件 ----------
 @Composable
-fun Btn(text: String, primary: Boolean = true, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    if (primary) {
-        Button(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(Radius.md)) {
-            Text(text, fontSize = TypeSize.btn)
-        }
-    } else {
-        OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(Radius.md)) {
-            Text(text, fontSize = TypeSize.btn, color = CPrimary)
-        }
-    }
-}
-
-@Composable
-fun Card2(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(CCard, RoundedCornerShape(Radius.md))
-            .border(1.dp, CBorder, RoundedCornerShape(Radius.md))
-            .padding(Space.S4),
-        content = content
-    )
-}
-
-@Composable
-fun Page(title: String, nav: Nav, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().background(CBg)) {
-        Row(
-            Modifier.fillMaxWidth().background(CPrimary).padding(horizontal = Space.S3, vertical = Space.S2),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(
-                onClick = { if (nav.stack.size > 1) nav.pop() else nav.home() },
-                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-            ) { Text("‹ 返回", color = COnAccent, fontSize = TypeSize.btn) }
-            Text(title, color = COnAccent, fontSize = TypeSize.title, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = Space.S2))
-        }
-        val base = Modifier.fillMaxSize().padding(14.dp)
-        Column(if (scroll) base.verticalScroll(rememberScrollState()) else base) {
-            content()
-        }
-    }
-}
-
-@Composable
 fun Thumb(path: String?, modifier: Modifier = Modifier) {
     if (path == null) return
     var preview by remember(path) { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -184,9 +139,7 @@ fun SelfReportRow(value: Float, onChange: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val opts = listOf(1f to "懂了", 0.5f to "半懂", 0f to "不会")
         for ((v, label) in opts) {
-            val sel = value == v
-            if (sel) Button(onClick = { onChange(v) }, modifier = Modifier.weight(1f)) { Text(label) }
-            else OutlinedButton(onClick = { onChange(v) }, modifier = Modifier.weight(1f)) { Text(label) }
+            Choice(label,value==v,Modifier.weight(1f)){onChange(v)}
         }
     }
 }
@@ -197,6 +150,7 @@ fun TutorApp() {
     val nav = remember { Nav() }
     BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
     val ctx = LocalContext.current
+    var readIndex by remember { mutableIntStateOf(0) }
     var ready by remember { mutableStateOf(false) }
     var startupError by remember { mutableStateOf<String?>(null) }
     var startupAttempt by remember { mutableIntStateOf(0) }
@@ -208,6 +162,7 @@ fun TutorApp() {
         startupError = null
         try {
             App.init(ctx)
+            readIndex=App.dao.setting("reading_size")?.toIntOrNull()?.coerceIn(0,2) ?: 0
             Repo.seedIfNeeded()
             Repo.reconcileMastery()
             accent = runCatching { AccentTheme.valueOf(App.dao.setting("theme_accent") ?: AccentTheme.Teal.name) }
@@ -237,6 +192,15 @@ fun TutorApp() {
         surfaceApp = if (mint) { if(dark) Color(0xFF1C1B18) else Color(0xFFFEFBF4) }
             else if(dark) Color(0xFF151C1B) else Color(0xFFF7F5F4),
         surfaceCard = if (!dark) Color.White else if(mint) Color(0xFF262520) else Color(0xFF202A28),
+        inkPrimary=if(!dark) Color(0xff2c2a24) else if(mint) Color(0xfff5f0e4) else Color(0xfff6f4eb),
+        inkMuted=if(!dark) Color(0xff6b665a) else if(mint) Color(0xffa9a393) else Color(0xffbdcac4),
+        borderDefault=if(!dark) Color(0xffeae3d5) else if(mint) Color(0xff3a3831) else Color(0xff394541),
+        surfaceDim=if(!dark) Color(0xfffaf7f0) else if(mint) Color(0xff23221e) else Color(0xff28332f),
+        onAccent=if(dark) Color(0xff12221f) else Color.White,
+        accentSoft=if(mint) { if(dark) Color(0xff173c3e) else Color(0xffe4f5f0) }
+            else if(dark) Color(0xff243b57) else Color(0xffe4efff),
+        accentInk=if(mint) { if(dark) Color(0xff8fe0ce) else Color(0xff156452) }
+            else if(dark) Color(0xffa2caff) else Color(0xff214f92),
         accent = if(mint) { if(dark) Color(0xFF8FE0CE) else Color(0xFF176B5C) }
             else if(dark) Color(0xFFA2CAFF) else Color(0xFF285AA5)
     )
@@ -276,6 +240,7 @@ fun TutorApp() {
     }
     CompositionLocalProvider(
         LocalChrome provides chrome,
+        LocalReadSize provides listOf(18.sp,21.sp,24.sp)[readIndex],
         LocalDarkMode provides dark,
         LocalThemeController provides controller
     ) {
@@ -304,10 +269,11 @@ fun TutorApp() {
                         else -> AdaptiveAppFrame(nav) {
                             when (nav.stack.last().name) {
                                 "home" -> HomeScreen(nav)
-                                "settings" -> SettingsScreen(nav)
+                                "settings" -> SettingsScreen(nav,readIndex){ readIndex=it }
                                 "capture" -> CaptureScreen(nav)
                                 "guide" -> GuideScreen(nav)
                                 "mistakes" -> MistakeBookScreen(nav)
+                                "question" -> QuestionDetail(nav)
                                 "review" -> ReviewScreen(nav)
                                 "growth" -> Page("我的成长",nav) { GrowthPanel(nav,false) }
                                 "parent" -> ParentScreen(nav)
@@ -325,213 +291,8 @@ fun TutorApp() {
     }
 }
 
-private data class MainDestination(val route: String, val label: String, val mark: String)
-
-private val mainDestinations = listOf(
-    MainDestination("home", "首页", "⌂"),
-    MainDestination("mistakes", "错题", "▤"),
-    MainDestination("review", "复习", "↻"),
-    MainDestination("vocab", "听写", "A"),
-    MainDestination("settings", "设置", "⚙")
-)
-
 @Composable
-private fun AdaptiveAppFrame(nav: Nav, content: @Composable () -> Unit) {
-    val width = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-    val tablet = width >= 840
-    val current = nav.stack.last().name
-    val selected = when (current) {
-        "parent" -> "settings"
-        "dictation", "shelf", "queue", "prepare", "paper", "donePaper", "paperResult", "selfCheck", "captureList", "capturePaper", "aux" -> "vocab"
-        "capture", "guide", "growth" -> "home"
-        else -> current
-    }
-    Row(Modifier.fillMaxSize().background(CBg)) {
-        if (tablet) {
-            Column(
-                Modifier.width(if (width >= 1200) 220.dp else 184.dp)
-                    .fillMaxHeight()
-                    .background(CCard)
-                    .border(width = 1.dp, color = CBorder)
-                    .padding(horizontal = 12.dp, vertical = 16.dp)
-            ) {
-                Text("学习辅导", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = CPrimary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
-                Text("PERSONAL TUTOR", fontSize = 10.sp, color = CMuted, modifier = Modifier.padding(start = 8.dp, bottom = 18.dp))
-                mainDestinations.forEach { destination ->
-                    MainNavItem(destination, selected == destination.route, compact = false) {
-                        nav.selectRoot(destination.route)
-                    }
-                }
-            }
-        }
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                Box(Modifier.widthIn(max = 1200.dp).fillMaxWidth().fillMaxHeight()) { content() }
-            }
-            if (!tablet && nav.stack.size == 1 && mainDestinations.any { it.route == current }) {
-                NavigationBar(containerColor = CCard, tonalElevation = 0.dp) {
-                    mainDestinations.forEach { destination ->
-                        NavigationBarItem(
-                            selected = selected == destination.route,
-                            onClick = { nav.selectRoot(destination.route) },
-                            icon = { Text(destination.mark, fontSize = 19.sp) },
-                            label = { Text(destination.label, fontSize = 11.sp, maxLines = 1) },
-                            alwaysShowLabel = true
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MainNavItem(destination: MainDestination, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
-    val background = if (selected) CPrimary.copy(alpha = if (LocalDarkMode.current) 0.25f else 0.10f) else Color.Transparent
-    val foreground = if (selected) CPrimary else CMuted
-    Row(
-        Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
-            .background(background, RoundedCornerShape(Radius.md))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(destination.mark, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = foreground)
-        if (!compact) Text(destination.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = foreground)
-    }
-}
-
-@Composable
-fun HomeScreen(nav: Nav) {
-    val wideLayout = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 1024
-    var grade by remember { mutableStateOf("") }
-    var nodes by remember { mutableStateOf(0) }
-    var mistakes by remember { mutableStateOf(0) }
-    var due by remember { mutableStateOf(0) }
-    var words by remember { mutableStateOf(0) }
-
-    LaunchedEffect(nav.stack.lastOrNull()?.name) {
-        grade = Prefs.grade()
-        nodes = App.dao.nodeCount()
-        mistakes = App.dao.allQuestions().size
-        val now = System.currentTimeMillis()
-        due = App.dao.allMastery().count { it.nQuiz > 0 && it.graduatedAt == null && (it.dueDate ?: 0L) <= now }
-        words = App.dao.wordCount()
-    }
-
-    Column(
-        Modifier.fillMaxSize().background(CBg).verticalScroll(rememberScrollState()).padding(horizontal = if (wideLayout) 24.dp else 16.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        val today = SimpleDateFormat("M月d日 · EEEE", Locale.CHINA).format(Date())
-        Card2(Modifier.fillMaxWidth()) {
-            val theme=LocalThemeController.current
-            val scope=rememberCoroutineScope()
-            val isDark=LocalDarkMode.current
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                Text(today, fontSize = 14.sp, color = CMuted)
-                TextButton(onClick={
-                    val next=if(isDark) "light" else "dark"
-                    theme.setMode(next)
-                    scope.launch { Prefs.set("theme_mode",next) }
-                }) { Text(if(isDark) "切换浅色" else "切换夜间") }
-            }
-            Text("有道题卡住了？", fontSize = if (wideLayout) 27.sp else 23.sp, fontWeight = FontWeight.Bold, color = CInk, modifier = Modifier.padding(top = 4.dp))
-            Text("${grade.ifBlank { "请先设置当前学段" }} · 每一步都会记下来，慢慢把不会的变成会。", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 3.dp))
-        }
-
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Btn("拍题求助",modifier=Modifier.weight(1f).heightIn(min=54.dp)){
-                Session.studyMode="blank";nav.push("capture")
-            }
-            Btn("检查作业",false,modifier=Modifier.weight(1f).heightIn(min=54.dp)){
-                Session.studyMode="attempted";nav.push("capture")
-            }
-        }
-        GrowthPanel(nav,true)
-        if (wideLayout) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HomeStat("题目记录", mistakes.toString(), Modifier.weight(1f))
-                HomeStat("待复习", due.toString(), Modifier.weight(1f))
-                HomeStat("词库", "$words 词", Modifier.weight(1f))
-                HomeStat("知识点", nodes.toString(), Modifier.weight(1f))
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HomeStat("题目记录", mistakes.toString(), Modifier.weight(1f))
-                    HomeStat("待复习", due.toString(), Modifier.weight(1f))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HomeStat("词库", "$words 词", Modifier.weight(1f))
-                    HomeStat("知识点", nodes.toString(), Modifier.weight(1f))
-                }
-            }
-        }
-
-        if (wideLayout) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Space.S2),
-                verticalAlignment = Alignment.Top
-            ) {
-                HomeReviewGroup(nav, Modifier.weight(1f))
-                HomeFamilyGroup(nav, Modifier.weight(1f))
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.S2)) {
-                HomeReviewGroup(nav)
-                HomeFamilyGroup(nav)
-            }
-        }
-        Text("说明：拍照解题与讲解需要联网（DeepSeek）；听写、看错题、做已缓存的复习题可离线。",
-            fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 6.dp))
-    }
-}
-
-@Composable
-private fun HomeStat(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxWidth().background(CCard, RoundedCornerShape(Radius.md)).border(1.dp, CBorder, RoundedCornerShape(Radius.md)).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Text(label, fontSize = 12.sp, color = CMuted)
-        Text(value, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = CPrimary)
-    }
-}
-
-@Composable
-private fun HomeGroup(
-    title: String,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Card2(modifier) {
-        Text(title, fontWeight = FontWeight.Bold, color = CPrimary, fontSize = TypeSize.label)
-        Spacer(Modifier.height(Space.S2))
-        content()
-    }
-}
-
-@Composable
-private fun HomeReviewGroup(nav: Nav, modifier: Modifier = Modifier) {
-    HomeGroup("复习与记录", modifier) {
-        Btn("本周复习", primary = false) { nav.push("review") }
-        Spacer(Modifier.height(Space.S2))
-        Btn("错题集", primary = false) { nav.push("mistakes") }
-    }
-}
-
-@Composable
-private fun HomeFamilyGroup(nav: Nav, modifier: Modifier = Modifier) {
-    HomeGroup("英语", modifier) {
-        Btn("英语听写", primary = false) { nav.push("vocab") }
-    }
-}
-
-@Composable
-fun SettingsScreen(nav: Nav) {
+fun SettingsScreen(nav: Nav, readIndex:Int, resize:(Int)->Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val themeController = LocalThemeController.current
@@ -557,74 +318,49 @@ fun SettingsScreen(nav: Nav) {
 
     Page("设置", nav) {
         Card2 {
-            Text("外观", fontWeight = FontWeight.Bold, color = CPrimary)
-            Text("强调色", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
-            listOf(AccentTheme.Teal,AccentTheme.Blue).chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEach { option ->
-                        val selected = themeController.accent == option
-                        val buttonModifier = Modifier.weight(1f)
-                        if (selected) Button(
-                            onClick = {
-                                themeController.setAccent(option)
-                                scope.launch { Prefs.set("theme_accent", option.name) }
-                            },
-                            modifier = buttonModifier,
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)
-                        ) { Text(if(option == AccentTheme.Teal) "流光薄荷绿" else "经典蓝", fontSize = 12.sp) }
-                        else OutlinedButton(
-                            onClick = {
-                                themeController.setAccent(option)
-                                scope.launch { Prefs.set("theme_accent", option.name) }
-                            },
-                            modifier = buttonModifier,
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)
-                        ) { Text(if(option == AccentTheme.Teal) "流光薄荷绿" else "经典蓝", fontSize = 12.sp) }
+            Section("阅读与外观",R.drawable.v3_type)
+            Text("阅读字号",color=CMuted)
+            Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                listOf("标准","大","特大").forEachIndexed { i,label->
+                    Choice(label,readIndex==i,Modifier.weight(1f)){
+                        resize(i)
+                        scope.launch { Prefs.set("reading_size",i.toString()) }
                     }
-                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                Spacer(Modifier.height(4.dp))
             }
-            Text("外观模式", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("system" to "跟随系统", "light" to "浅色", "dark" to "夜间").forEach { (mode, label) ->
-                    val selected = themeController.mode == mode
-                    if (selected) Button(
-                        onClick = {
-                            themeController.setMode(mode)
-                            scope.launch { Prefs.set("theme_mode", mode) }
-                        },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-                    ) { Text(label, fontSize = 12.sp) }
-                    else OutlinedButton(
-                        onClick = {
-                            themeController.setMode(mode)
-                            scope.launch { Prefs.set("theme_mode", mode) }
-                        },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-                    ) { Text(label, fontSize = 12.sp) }
+            Text("拍下题目，看提示，一步步自己解开。",fontSize=LocalReadSize.current,lineHeight=32.sp)
+            Text("主题颜色",color=CMuted)
+            Row(horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                for(option in listOf(AccentTheme.Teal,AccentTheme.Blue)){
+                    Choice(if(option==AccentTheme.Teal)"流光薄荷绿" else "经典蓝",themeController.accent==option,Modifier.weight(1f)){
+                        themeController.setAccent(option)
+                        scope.launch { Prefs.set("theme_accent",option.name) }
+                    }
+                }
+            }
+            Text("外观模式",color=CMuted)
+            Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                for((mode,label) in listOf("system" to "跟随系统","light" to "浅色","dark" to "夜间")){
+                    Choice(label,themeController.mode==mode,Modifier.weight(1f)){
+                        themeController.setMode(mode)
+                        scope.launch { Prefs.set("theme_mode",mode) }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
         Card2 {
-            Text("当前学段（必选一次，决定能用哪些方法）", fontWeight = FontWeight.Bold, color = CPrimary)
-            Spacer(Modifier.height(8.dp))
-            GRADES.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (g in row) {
-                        val sel = grade == g
-                        val m = Modifier.weight(1f)
-                        if (sel) Button(onClick = { grade = g }, modifier = m, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) { Text(g, fontSize = 13.sp) }
-                        else OutlinedButton(onClick = { grade = g }, modifier = m, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) { Text(g, fontSize = 13.sp) }
-                    }
+            Section("当前学段",R.drawable.v3_book)
+            Text("按你现在的学期选择讲解范围。",color=CMuted)
+            GRADES.chunked(if(LocalDisplayWidth.current>650.dp)6 else 3).forEach { row ->
+                Row(horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                    row.forEach { g->Choice(g,g==grade,Modifier.weight(1f)){
+                        grade=g
+                        scope.launch { Prefs.set("grade",g) }
+                    } }
                 }
-                Spacer(Modifier.height(4.dp))
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Entry("家长模式",if(unread)"有新报告，输入 PIN 查看" else "用 PIN 查看周报和月报",R.drawable.v3_lock){nav.push("parent")}
         Card2 {
             Text("DeepSeek API Key（自带 Key）", fontWeight = FontWeight.Bold, color = CPrimary)
             Text("只保存在本机；保存后仅显示末 4 位。加密只能防误看，不能抵御已取得设备控制权的人，请勿共用。",
@@ -664,17 +400,9 @@ fun SettingsScreen(nav: Nav) {
             }
             if (savedMsg.isNotBlank()) Text(savedMsg, color = COk, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
         }
-        Spacer(Modifier.height(10.dp))
-        Card2 {
-            Text("家长模式", fontWeight = FontWeight.Bold, color = CPrimary)
-            Text(if(unread) "有新报告，输入家长 PIN 查看。" else "输入家长 PIN 查看周报和月报。", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
-            Spacer(Modifier.height(8.dp))
-            Btn("进入家长模式", primary = false) { nav.push("parent") }
-        }
-        Spacer(Modifier.height(10.dp))
         Card2 {
             Text("关于", fontWeight = FontWeight.Bold, color = CPrimary)
-            Text("学习辅导 v0.5.0。数据只存在本机；拍照解题时题目照片会发送至 DeepSeek 用于识别与讲解。手机和平板可分别使用，各自数据暂不互通。",
+            Text("学习辅导 v0.6.0。数据只存在本机；拍照解题时题目照片会发送至 DeepSeek 用于识别与讲解。手机和平板可分别使用，各自数据暂不互通。",
                 fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
             Text("已配置 Key：${if (hasSavedKey) "是（末4位 $keySuffix）" else "否"}", fontSize = 13.sp, color = CMuted)
         }
@@ -684,7 +412,7 @@ fun SettingsScreen(nav: Nav) {
 @Composable
 fun CaptureScreen(nav: Nav) {
     val ctx = LocalContext.current
-    val mode = Session.studyMode
+    var mode by remember { mutableStateOf(Session.studyMode) }
     var problemPath by remember { mutableStateOf<String?>(null) }
     var draftPath by remember { mutableStateOf<String?>(null) }
     var pendingProblem by remember { mutableStateOf<File?>(null) }
@@ -710,40 +438,49 @@ fun CaptureScreen(nav: Nav) {
         if (isProblem) takeProblem.launch(uri) else takeDraft.launch(uri)
     }
 
-    Page(if (mode == "blank") "拍一道还没做的题" else "我做过了，帮我看看", nav) {
-        Text(
-            if (mode == "blank") "拍下题干（不要拍自己的过程）。AI 会先给一条最小提示，你再一步步做。"
-            else "拍下题干和你写在题上的过程；如果过程写在草稿纸上，再补拍一张草稿。草稿有多题时请只框出本题后再拍。",
-            fontSize = 14.sp, color = CInk
-        )
-        Spacer(Modifier.height(10.dp))
-        Card2 {
-            Text("题目照片", fontWeight = FontWeight.Bold, color = CPrimary)
-            Thumb(problemPath, Modifier.padding(vertical = 6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { shoot(true) }, modifier = Modifier.weight(1f)) { Text("拍照") }
-                OutlinedButton(onClick = { pickProblem.launch("image/*") }, modifier = Modifier.weight(1f)) { Text("从相册选") }
+    Page(if (mode=="blank") "拍题求助" else "检查作业",nav) {
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            for((id,label) in listOf("blank" to "给我解题提示","attempted" to "帮我检查作业")){
+                Choice(label,mode==id,Modifier.weight(1f)){mode=id;Session.studyMode=id}
             }
         }
-        if (mode == "attempted") {
-            Spacer(Modifier.height(10.dp))
-            Card2 {
-                Text("草稿纸照片（可选）", fontWeight = FontWeight.Bold, color = CPrimary)
-                Thumb(draftPath, Modifier.padding(vertical = 6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { shoot(false) }, modifier = Modifier.weight(1f)) { Text("拍草稿") }
-                    OutlinedButton(onClick = { pickDraft.launch("image/*") }, modifier = Modifier.weight(1f)) { Text("从相册选") }
+        @Composable fun picker(problem:Boolean){
+            val path=if(problem)problemPath else draftPath
+            if(path!=null) Thumb(path)
+            else Box(Modifier.fillMaxWidth().height(132.dp).background(Faint,RoundedCornerShape(16.dp)),contentAlignment=Alignment.Center){
+                Glyph(R.drawable.v3_image,44.dp,CMuted)
+            }
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Btn(if(path==null)"拍照" else "重拍",false,modifier=Modifier.weight(1f),icon=R.drawable.v3_camera){shoot(problem)}
+                Btn("相册",false,modifier=Modifier.weight(1f),icon=R.drawable.v3_image){
+                    if(problem)pickProblem.launch("image/*") else pickDraft.launch("image/*")
                 }
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Btn("开始分析（照片将发送至 DeepSeek 识别）", enabled = problemPath != null) {
-            Session.problemPath = problemPath
-            Session.draftPath = if (mode == "attempted") draftPath else null
-            nav.push("guide")
-        }
-        Spacer(Modifier.height(8.dp))
-        Text("提示：首次使用请确认已在「设置」里填写 DeepSeek API Key。", fontSize = 12.sp, color = CMuted)
+        PairLayout(LocalDisplayWidth.current>=840.dp,left={
+            Card2 {
+                Section(if(mode=="blank")"题目照片" else "题目和作答",R.drawable.v3_camera)
+                picker(true)
+                if(mode=="attempted"){
+                    var extra by remember { mutableStateOf(draftPath!=null) }
+                    TextButton(onClick={extra=!extra}){Text(if(extra)"收起草稿" else "补一张草稿（可选）")}
+                    if(extra) picker(false)
+                    if(draftPath!=null) TextButton(onClick={draftPath=null}){Text("移除草稿照片")}
+                }
+            }
+        },right={
+            Card2 {
+                Section(if(problemPath==null)"拍照前" else "核对题目",R.drawable.v3_lamp)
+                Text(if(mode=="blank")"拍清楚一道题。先自己想一想，卡住了再看下一步提示。"
+                    else "把题目和写过的过程拍在一起，也可以补一张草稿。",fontSize=LocalReadSize.current,lineHeight=32.sp)
+                Text("开始后，所选照片会发送到 DeepSeek 识别和讲解。首次使用请先在设置中填写 API Key。",color=CMuted,fontSize=14.sp)
+                Btn(if(mode=="blank")"开始解题" else "查看检查结果",enabled=problemPath!=null,icon=R.drawable.v3_lamp) {
+                    Session.problemPath=problemPath
+                    Session.draftPath=if(mode=="attempted")draftPath else null
+                    nav.push("guide")
+                }
+            }
+        })
     }
 }
 
@@ -992,7 +729,7 @@ fun GuideScreen(nav: Nav) {
             "error" -> {}
             "confirm" -> {
                 Card2 {
-                    Text("核对题目与知识点", fontWeight = FontWeight.Bold, color = CPrimary)
+                    Section("核对题目与知识点",R.drawable.v3_lamp)
                     Text(
                         "为避免把题目记到错误知识点，开始辅导前请确认识别结果。",
                         fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp)
@@ -1012,27 +749,18 @@ fun GuideScreen(nav: Nav) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for ((subject, label) in listOf("math" to "数学", "english" to "英语")) {
                             val selected = parsedSubject == subject
-                            if (selected) Button(
-                                onClick = { parsedSubject = subject; if (candidateNodes.none { it.id == nodeId && it.subject == subject }) nodeId = ""; candidateSearch = ""; err = "" },
-                                modifier = Modifier.weight(1f)
-                            ) { Text(label) }
-                            else OutlinedButton(
-                                onClick = { parsedSubject = subject; if (candidateNodes.none { it.id == nodeId && it.subject == subject }) nodeId = ""; candidateSearch = ""; err = "" },
-                                modifier = Modifier.weight(1f)
-                            ) { Text(label) }
+                            Choice(label,selected,Modifier.weight(1f)){
+                                parsedSubject=subject
+                                if(candidateNodes.none { it.id==nodeId && it.subject==subject }) nodeId=""
+                                candidateSearch=""
+                                err=""
+                            }
                         }
                     }
                     Text("难度", fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         (1..5).forEach { level ->
-                            if (d0 == level) Button(
-                                onClick = { d0 = level }, modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp)
-                            ) { Text("$level") }
-                            else OutlinedButton(
-                                onClick = { d0 = level }, modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp)
-                            ) { Text("$level") }
+                            Choice(level.toString(),d0==level,Modifier.weight(1f)){ d0=level }
                         }
                     }
                     OutlinedTextField(
@@ -1049,14 +777,11 @@ fun GuideScreen(nav: Nav) {
                     matchingNodes.take(20).forEach { candidate ->
                         val chosen = candidate.id == nodeId
                         val label = "${candidate.name} · ${candidate.module} · ${candidate.gradeBand}"
-                        if (chosen) Button(
-                            onClick = { nodeId = candidate.id; nodeName = candidate.name; err = "" },
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                        ) { Text(label) }
-                        else OutlinedButton(
-                            onClick = { nodeId = candidate.id; nodeName = candidate.name; err = "" },
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                        ) { Text(label) }
+                        Choice(label,chosen,Modifier.fillMaxWidth()){
+                            nodeId=candidate.id
+                            nodeName=candidate.name
+                            err=""
+                        }
                     }
                     if (matchingNodes.isEmpty()) Text("没有匹配项，请换学科或搜索词。", fontSize = 12.sp, color = CMuted)
                     else if (matchingNodes.size > 20) Text("结果较多，请用搜索框缩小范围。", fontSize = 12.sp, color = CMuted)
@@ -1070,8 +795,8 @@ fun GuideScreen(nav: Nav) {
             else -> {
                 if (stem.isNotBlank()) {
                     Card2 {
-                        Text("题目", fontWeight = FontWeight.Bold, color = CPrimary)
-                        Text(stem, fontSize = 15.sp, color = CInk, modifier = Modifier.padding(top = 4.dp))
+                        Section("题目",R.drawable.v3_book)
+                        Text(stem, fontSize = LocalReadSize.current,lineHeight=32.sp, color = CInk, modifier = Modifier.padding(top = 4.dp))
                         Text("知识点：${nodeName.ifBlank { "待定" }} · 难度 ${"★".repeat(d0)}", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
@@ -1089,7 +814,7 @@ fun GuideScreen(nav: Nav) {
                         Card2 {
                             Text("${if (usedSolution) "解析" else "第 $round 轮 · 最小提示"}", fontWeight = FontWeight.Bold, color = CPrimary)
                             if (stuck.isNotBlank() && !usedSolution) Text(stuck, fontSize = 13.sp, color = CWarn, modifier = Modifier.padding(top = 2.dp))
-                            Text(hint, fontSize = 16.sp, color = CInk, modifier = Modifier.padding(top = 6.dp))
+                            Text(hint, fontSize = LocalReadSize.current,lineHeight=32.sp, color = CInk, modifier = Modifier.padding(top = 6.dp))
                             if (verdict == "correct" && !usedSolution) Text("✓ 这一步对了", color = COk, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
@@ -1098,7 +823,7 @@ fun GuideScreen(nav: Nav) {
                         Card2 {
                             Text("分步解析（仅本学段方法）", fontWeight = FontWeight.Bold, color = CPrimary)
                             steps.forEachIndexed { i, s ->
-                                Text("${i + 1}. $s", fontSize = 14.sp, color = CInk, modifier = Modifier.padding(top = 4.dp))
+                                Text("${i + 1}. $s", fontSize = LocalReadSize.current,lineHeight=32.sp, color = CInk, modifier = Modifier.padding(top = 4.dp))
                             }
                             Text("看过解析后做对，只记较弱的证据，且不计入毕业连续次数。", fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 6.dp))
                         }
