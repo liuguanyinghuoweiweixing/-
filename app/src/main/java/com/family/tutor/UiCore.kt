@@ -402,7 +402,7 @@ fun SettingsScreen(nav: Nav, readIndex:Int, resize:(Int)->Unit) {
         }
         Card2 {
             Text("关于", fontWeight = FontWeight.Bold, color = CPrimary)
-            Text("学习辅导 v0.6.0。数据只存在本机；拍照解题时题目照片会发送至 DeepSeek 用于识别与讲解。手机和平板可分别使用，各自数据暂不互通。",
+            Text("学习辅导 v${BuildConfig.VERSION_NAME}。数据只存在本机；拍照解题时题目照片会发送至 DeepSeek 用于识别与讲解。手机和平板可分别使用，各自数据暂不互通。",
                 fontSize = 13.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp))
             Text("已配置 Key：${if (hasSavedKey) "是（末4位 $keySuffix）" else "否"}", fontSize = 13.sp, color = CMuted)
         }
@@ -534,6 +534,7 @@ fun GuideScreen(nav: Nav) {
     }
 
     suspend fun showSolution() {
+        err = ""
         busy = true
         try {
             val g = Prefs.grade().ifBlank { "八上" }
@@ -546,6 +547,7 @@ fun GuideScreen(nav: Nav) {
     }
 
     suspend fun handleStepPhoto(path: String) {
+        err = ""
         busy = true
         try {
             val g = Prefs.grade().ifBlank { "八上" }
@@ -563,6 +565,7 @@ fun GuideScreen(nav: Nav) {
     }
 
     suspend fun noIdea() {
+        err = ""
         busy = true
         try {
             val g = Prefs.grade().ifBlank { "八上" }
@@ -674,13 +677,15 @@ fun GuideScreen(nav: Nav) {
             phase = "ready"
         } catch (e: Exception) {
             err = e.message ?: "题目确认失败"
-            phase = "error"
+            phase = "confirm"
         } finally {
             busy = false
         }
     }
 
-    LaunchedEffect(Unit) {
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(attempt) {
+        err = ""
         phase = "loading"
         try {
             val g = Prefs.grade().ifBlank { "八上" }
@@ -690,8 +695,8 @@ fun GuideScreen(nav: Nav) {
             var cands = allNodes.filter { gradeIndex(it.gradeBand) <= gradeIdx }
             if (cands.isEmpty()) cands = allNodes
             if (cands.isEmpty()) throw AiException("知识点库为空，暂时无法归类题目")
-            val parsed = Ai.parseProblem(photo, g, cands)
             candidateNodes = cands
+            val parsed = Ai.parseProblem(photo, g, cands)
             stem = parsed.stem
             answerText = parsed.answer
             problemType = parsed.type
@@ -713,8 +718,17 @@ fun GuideScreen(nav: Nav) {
         if (err.isNotBlank() && phase != "done") {
             Card2 {
                 Text(err, color = CWarn, fontSize = 14.sp)
-                Spacer(Modifier.height(8.dp))
-                Btn("返回", primary = false) { nav.pop() }
+                if (phase == "error") {
+                    Thumb(Session.problemPath)
+                    Btn("用原图重新识别") { attempt++ }
+                    if (candidateNodes.isNotEmpty()) Btn("手动填写题干", false) {
+                        err = ""
+                        phase = "confirm"
+                    }
+                    Btn("返回拍照", false) { nav.pop() }
+                } else if (phase == "confirm") {
+                    Text("已保留题干和知识点，核对后可再次开始辅导。", color=CMuted)
+                }
             }
         }
         when (phase) {
@@ -730,6 +744,7 @@ fun GuideScreen(nav: Nav) {
             "confirm" -> {
                 Card2 {
                     Section("核对题目与知识点",R.drawable.v3_lamp)
+                    if (parseConfidence < 0.65f) Thumb(Session.problemPath)
                     Text(
                         "为避免把题目记到错误知识点，开始辅导前请确认识别结果。",
                         fontSize = 12.sp, color = CMuted, modifier = Modifier.padding(top = 4.dp)
